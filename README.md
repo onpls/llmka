@@ -71,12 +71,34 @@ The `@tool` decorator turns the function's type hints and docstring into a JSON-
 tool declaration; `AgentResult` aggregates per-step token usage, cost, and a readable
 trace.
 
+### `create_agent`: pick the provider from the model
+
+`create_agent` selects the provider subclass from the model enum, so you don't import a
+concrete agent class:
+
+```python
+from llmka import create_agent, GeminiModel, ReasoningEffort
+
+agent = create_agent(
+    api_key="...",
+    model=GeminiModel.FLASH_3_5,
+    tools=[get_weather],
+    terminators=[],
+    system_prompt="You are a helpful assistant.",
+    reasoning_effort=ReasoningEffort.LOW,
+    max_steps=15,
+    timeout_seconds=90.0,
+)
+```
+
 ## Adding a provider
 
 The ReAct loop lives once in the `Agent` base class. A new provider subclasses it and
 implements only the parts that differ — endpoint/auth, request-body shape, response
 parsing, and tool-result formatting — without touching the loop, tracing, or usage
-accounting. `GeminiAgent` is the reference implementation.
+accounting. `GeminiAgent` is the reference implementation. To make it reachable from
+`create_agent`, add its model enum to `AnyModel` and one line to `_REGISTRY` in
+`factory.py`.
 
 ## Status
 

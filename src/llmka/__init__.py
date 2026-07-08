@@ -1,6 +1,7 @@
 """llmka — a lightweight, framework-independent toolkit for LLM clients and agents."""
 
 from .base import Agent, ParsedStep
+from .factory import AnyModel, create_agent
 from .gemini import GeminiAgent, GeminiModel
 from .types import (
     AgentResult,
@@ -16,6 +17,8 @@ from .types import (
 __all__ = [
     "Agent",
     "ParsedStep",
+    "create_agent",
+    "AnyModel",
     "GeminiAgent",
     "GeminiModel",
     "AgentResult",
