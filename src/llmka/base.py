@@ -60,8 +60,8 @@ class Agent[ModelT: StrEnum](ABC):
         api_key: str,
         model: ModelT,
         tools: list[Tool],
+        terminators: list[Tool],
         system_prompt: str,
-        terminators: frozenset[str],
         reasoning_effort: ReasoningEffort | None,
         max_steps: int,
         timeout_seconds: float,
@@ -69,13 +69,19 @@ class Agent[ModelT: StrEnum](ABC):
         self.api_key = api_key
         self.model: ModelT = model
         self.system_prompt = system_prompt
-        self.terminators = terminators
+        self.tools = list(tools)
+        self.terminators = list(terminators)
         self.reasoning_effort = reasoning_effort
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
-        self.tools = list(tools)
-        self._tool_declarations = [t.declaration for t in self.tools]
-        self._tool_handlers = {t.declaration["name"]: t.handler for t in self.tools}
+        # Terminators are exposed to the model like any other tool; their names also
+        # mark which calls end the loop.
+        all_tools = self.tools + self.terminators
+        self._tool_declarations = [t.declaration for t in all_tools]
+        self._tool_handlers = {t.declaration["name"]: t.handler for t in all_tools}
+        self._terminator_names = frozenset(
+            t.declaration["name"] for t in self.terminators
+        )
 
     @abstractmethod
     def _endpoint(self) -> str:
@@ -296,7 +302,7 @@ class Agent[ModelT: StrEnum](ABC):
                     tool_declarations=self._tool_declarations,
                     tool_handlers=self._tool_handlers,
                     contents=contents,
-                    terminators=self.terminators,
+                    terminators=self._terminator_names,
                     cached_content=cached_content,
                     thinking_budget=thinking_budget,
                     max_steps=self.max_steps,
