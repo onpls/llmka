@@ -48,13 +48,14 @@ async def get_weather(city: Annotated[str, "City to look up"]) -> str:
     return f"It's sunny in {city}."
 
 async def main():
-    tools = [get_weather]
-    agent = GeminiAgent(api_key="...", model="gemini-3.5-flash")
-    result = await agent.run(
+    agent = GeminiAgent(
+        api_key="...",
+        model="gemini-3.5-flash",
+        tools=[get_weather],
         system_prompt="You are a helpful assistant.",
-        tool_declarations=[t.declaration for t in tools],
-        tool_handlers={t.declaration["name"]: t.handler for t in tools},
-        contents=[{"role": "user", "parts": [{"text": "Weather in Prague?"}]}],
+    )
+    result = await agent.run(
+        [{"role": "user", "parts": [{"text": "Weather in Prague?"}]}]
     )
     print(result.format_trace())
     print(f"cost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")

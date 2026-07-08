@@ -19,6 +19,7 @@ from .types import (
     AgentResult,
     ReasoningEffort,
     StepUsage,
+    Tool,
     ToolCall,
     ToolHandler,
     TraceEvent,
@@ -56,11 +57,23 @@ class Agent(ABC):
         *,
         api_key: str,
         model: str | None = None,
+        tools: list[Tool] | None = None,
+        system_prompt: str = "",
+        terminators: frozenset[str] = frozenset(),
+        reasoning_effort: ReasoningEffort | None = None,
+        max_steps: int = 15,
         timeout: float = 90.0,
     ) -> None:
         self.api_key = api_key
         self.model = model or self.default_model
+        self.system_prompt = system_prompt
+        self.terminators = terminators
+        self.reasoning_effort = reasoning_effort
+        self.max_steps = max_steps
         self.timeout = timeout
+        self.tools = list(tools or [])
+        self._tool_declarations = [t.declaration for t in self.tools]
+        self._tool_handlers = {t.declaration["name"]: t.handler for t in self.tools}
 
     @abstractmethod
     def _endpoint(self) -> str:
@@ -249,18 +262,16 @@ class Agent(ABC):
 
     async def run(
         self,
-        *,
-        system_prompt: str = "",
-        tool_declarations: list[dict] | None = None,
-        tool_handlers: dict[str, ToolHandler],
         contents: list[dict],
-        terminators: frozenset[str] = frozenset(),
-        reasoning_effort: ReasoningEffort | None = None,
+        *,
         cached_content: str | None = None,
         cache_ttl: int | None = None,
-        max_steps: int = 15,
     ) -> AgentResult:
-        """Run a ReAct loop; return accumulated contents + per-step usage.
+        """Run a ReAct loop over ``contents``; return the transcript + per-step usage.
+
+        The agent's tools, system prompt, terminators, reasoning effort, and step
+        budget come from the constructor; only the conversation and cache handling
+        are per call.
 
         cache_ttl: creates and owns a provider cache for this call's lifetime.
         cached_content: externally managed cache handle (takes precedence over
@@ -269,24 +280,24 @@ class Agent(ABC):
         owned_cache: str | None = None
         if cached_content is None and cache_ttl is not None:
             cached_content = await self._create_owned_cache(
-                system_prompt, tool_declarations, cache_ttl
+                self.system_prompt, self._tool_declarations, cache_ttl
             )
             owned_cache = cached_content
 
-        thinking_budget = self._resolve_thinking_budget(reasoning_effort)
+        thinking_budget = self._resolve_thinking_budget(self.reasoning_effort)
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             try:
                 return await self._react_loop(
                     client=client,
-                    system_prompt=system_prompt,
-                    tool_declarations=tool_declarations,
-                    tool_handlers=tool_handlers,
+                    system_prompt=self.system_prompt,
+                    tool_declarations=self._tool_declarations,
+                    tool_handlers=self._tool_handlers,
                     contents=contents,
-                    terminators=terminators,
+                    terminators=self.terminators,
                     cached_content=cached_content,
                     thinking_budget=thinking_budget,
-                    max_steps=max_steps,
+                    max_steps=self.max_steps,
                 )
             finally:
                 if owned_cache:

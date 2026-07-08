@@ -77,15 +77,13 @@ SYSTEM_PROMPT = (
 
 
 async def main(query: str) -> None:
-    tools = [get_exchange_rate, calculate, final_answer]
-    agent = GeminiAgent(api_key=os.environ["GEMINI_API_KEY"])
-    result = await agent.run(
+    agent = GeminiAgent(
+        api_key=os.environ["GEMINI_API_KEY"],
+        tools=[get_exchange_rate, calculate, final_answer],
         system_prompt=SYSTEM_PROMPT,
-        tool_declarations=[t.declaration for t in tools],
-        tool_handlers={t.declaration["name"]: t.handler for t in tools},
-        contents=[{"role": "user", "parts": [{"text": query}]}],
         terminators=frozenset({"final_answer"}),
     )
+    result = await agent.run([{"role": "user", "parts": [{"text": query}]}])
     print(result.format_trace())
     print(f"\ncost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")
 
