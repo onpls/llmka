@@ -19,6 +19,9 @@ build on directly:
 If a feature can only be built by pulling in LangChain, LangGraph, or a similar
 framework, it does not belong in `llmka`.
 
+The single runtime dependency is [`httpx`](https://www.python-httpx.org/) — a low-level
+async HTTP client. Providers are talked to over raw HTTP, not through their SDKs.
+
 ## Requirements
 
 - Python >= 3.14
@@ -28,6 +31,41 @@ framework, it does not belong in `llmka`.
 ```bash
 pip install llmka
 ```
+
+## Usage
+
+Define tools as typed async functions and run a provider ReAct loop:
+
+```python
+import asyncio
+from typing import Annotated
+
+from llmka import tool, gemini
+
+@tool
+async def get_weather(city: Annotated[str, "City to look up"]) -> str:
+    """Return the current weather for a city."""
+    return f"It's sunny in {city}."
+
+async def main():
+    tools = [get_weather]
+    result = await gemini.run(
+        api_key="...",
+        model="gemini-3.5-flash",
+        system_prompt="You are a helpful assistant.",
+        tool_declarations=[t.declaration for t in tools],
+        tool_handlers={t.declaration["name"]: t.handler for t in tools},
+        contents=[{"role": "user", "parts": [{"text": "Weather in Prague?"}]}],
+    )
+    print(result.format_trace())
+    print(f"cost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")
+
+asyncio.run(main())
+```
+
+The `@tool` decorator turns the function's type hints and docstring into a JSON-schema
+tool declaration; `AgentResult` aggregates per-step token usage, cost, and a readable
+trace.
 
 ## Status
 

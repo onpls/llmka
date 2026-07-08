@@ -1,0 +1,203 @@
+"""Shared types for Gemini and GPT ReAct agents."""
+
+import inspect
+import json
+import types
+import typing
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any, Awaitable, Callable
+
+
+class ReasoningEffort(IntEnum):
+    NONE = 0
+    LOW = 1
+    MEDIUM = 2
+    HIGH = 3
+    MAX = 4
+
+
+ToolHandler = Callable[[dict], Awaitable[str]]
+
+
+@dataclass
+class Tool:
+    declaration: dict
+    handler: ToolHandler
+
+
+def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
+    """Convert a Python type annotation to (json_schema, is_optional, description)."""
+    description: str | None = None
+
+    # Unwrap Annotated[T, "description", ...]
+    if typing.get_origin(tp) is typing.Annotated:
+        inner = typing.get_args(tp)
+        tp = inner[0]
+        for extra in inner[1:]:
+            if isinstance(extra, str):
+                description = extra
+                break
+
+    # Detect T | None (handles both typing.Union and Python 3.10+ X|Y syntax)
+    is_optional = False
+    origin = typing.get_origin(tp)
+    if origin is typing.Union:
+        non_none = [a for a in typing.get_args(tp) if a is not type(None)]
+        if len(non_none) == 1:
+            is_optional, tp = True, non_none[0]
+            origin = typing.get_origin(tp)
+    elif hasattr(types, "UnionType") and isinstance(tp, types.UnionType):
+        non_none = [a for a in typing.get_args(tp) if a is not type(None)]
+        if len(non_none) == 1:
+            is_optional, tp = True, non_none[0]
+            origin = typing.get_origin(tp)
+
+    if tp is str:
+        return {"type": "string"}, is_optional, description
+    if tp is int:
+        return {"type": "integer"}, is_optional, description
+    if tp is float:
+        return {"type": "number"}, is_optional, description
+    if tp is bool:
+        return {"type": "boolean"}, is_optional, description
+    if origin is list:
+        item_args = typing.get_args(tp)
+        if item_args:
+            item_schema, _, _ = _annotation_to_schema(item_args[0])
+            return {"type": "array", "items": item_schema}, is_optional, description
+        return {"type": "array"}, is_optional, description
+    return {"type": "string"}, is_optional, description  # fallback
+
+
+def tool(fn: Callable) -> "Tool":
+    """Create a Tool from a typed async function.
+
+    Docstring → tool description.
+    Annotated[T, "desc"] → per-parameter description in JSON schema.
+    T | None or a default value → not required in schema.
+    """
+    hints = typing.get_type_hints(fn, include_extras=True)
+    sig = inspect.signature(fn)
+
+    properties: dict = {}
+    required: list[str] = []
+
+    for name, param in sig.parameters.items():
+        tp = hints.get(name)
+        if tp is None:
+            continue
+        schema, is_optional, desc = _annotation_to_schema(tp)
+        if desc:
+            schema = {**schema, "description": desc}
+        properties[name] = schema
+        if param.default is inspect.Parameter.empty and not is_optional:
+            required.append(name)
+
+    parameters: dict = {"type": "object", "properties": properties}
+    if required:
+        parameters["required"] = required
+
+    declaration = {
+        "name": fn.__name__,
+        "description": (inspect.getdoc(fn) or "").strip(),
+        "parameters": parameters,
+    }
+
+    async def handler(args: dict) -> str:
+        kwargs: dict = {}
+        for name, param in sig.parameters.items():
+            if name in args:
+                kwargs[name] = args[name]
+            elif param.default is inspect.Parameter.empty:
+                kwargs[name] = None  # T | None annotation with no Python default
+            # else: has a Python default — omit, let Python apply it
+        return await fn(**kwargs)
+
+    return Tool(declaration=declaration, handler=handler)
+
+
+@dataclass
+class StepUsage:
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    elapsed_ms: float = 0.0
+    cost_usd: float = 0.0
+
+    @property
+    def cache_rate(self) -> float:
+        return self.cached_tokens / self.input_tokens if self.input_tokens else 0.0
+
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass
+class TraceEvent:
+    step: int
+    type: str  # "thought" | "tool_call" | "tool_result" | "nudge"
+    name: str | None = None
+    args: dict[str, Any] | None = None
+    text: str | None = None
+
+
+@dataclass
+class AgentResult:
+    contents: list[dict]
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    terminator: str | None = None
+    steps: list[StepUsage] = field(default_factory=list)
+    trace: list[TraceEvent] = field(default_factory=list)
+
+    @property
+    def input_tokens(self) -> int:
+        return sum(s.input_tokens for s in self.steps)
+
+    @property
+    def output_tokens(self) -> int:
+        return sum(s.output_tokens for s in self.steps)
+
+    @property
+    def cached_tokens(self) -> int:
+        return sum(s.cached_tokens for s in self.steps)
+
+    @property
+    def elapsed_ms(self) -> float:
+        return sum(s.elapsed_ms for s in self.steps)
+
+    @property
+    def cache_rate(self) -> float:
+        return self.cached_tokens / self.input_tokens if self.input_tokens else 0.0
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(s.cost_usd for s in self.steps)
+
+    def format_trace(self, max_text: int = 200) -> str:
+        by_step: dict[int, list[TraceEvent]] = {}
+        for e in self.trace:
+            by_step.setdefault(e.step, []).append(e)
+
+        lines: list[str] = []
+        for step_idx, events in sorted(by_step.items()):
+            s = self.steps[step_idx] if step_idx < len(self.steps) else None
+            header = f"Step {step_idx + 1}"
+            if s:
+                header += f"  [{s.input_tokens} in / {s.cached_tokens} cached / {s.cache_rate:.0%} / ${s.cost_usd:.5f} / {s.elapsed_ms:.0f}ms]"
+            lines.append(header)
+            for e in events:
+                if e.type == "thought":
+                    lines.append(f"  \U0001f4ad {(e.text or '')[:max_text]}")
+                elif e.type == "tool_call":
+                    lines.append(f"  → {e.name}({json.dumps(e.args or {})})")
+                elif e.type == "tool_result":
+                    lines.append(f"  ← {e.name}: {(e.text or '')[:max_text]}")
+                elif e.type == "nudge":
+                    lines.append(f"  ⚠ nudge: {e.text}")
+            lines.append("")
+
+        return "\n".join(lines).rstrip()

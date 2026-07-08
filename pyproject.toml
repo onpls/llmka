@@ -1,13 +1,12 @@
 [project]
 name = "llmka"
 version = "0.1.0"
-description = ""
-authors = [
-    {name = "onpls",email = "pleskacondrej@gmail.com"}
-]
+description = "Lightweight, framework-independent toolkit for LLM clients and agents"
+authors = [{name = "onpls", email = "pleskacondrej@gmail.com"}]
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "httpx>=0.27",
 ]
 
 [tool.poetry]
