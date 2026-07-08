@@ -4,9 +4,10 @@ import inspect
 import json
 import types
 import typing
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 
 class ReasoningEffort(IntEnum):
@@ -42,12 +43,11 @@ def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
     # Detect T | None (handles both typing.Union and Python 3.10+ X|Y syntax)
     is_optional = False
     origin = typing.get_origin(tp)
-    if origin is typing.Union:
-        non_none = [a for a in typing.get_args(tp) if a is not type(None)]
-        if len(non_none) == 1:
-            is_optional, tp = True, non_none[0]
-            origin = typing.get_origin(tp)
-    elif hasattr(types, "UnionType") and isinstance(tp, types.UnionType):
+    if (
+        origin is typing.Union
+        or hasattr(types, "UnionType")
+        and isinstance(tp, types.UnionType)
+    ):
         non_none = [a for a in typing.get_args(tp) if a is not type(None)]
         if len(non_none) == 1:
             is_optional, tp = True, non_none[0]
@@ -70,7 +70,7 @@ def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
     return {"type": "string"}, is_optional, description  # fallback
 
 
-def tool(fn: Callable) -> "Tool":
+def tool(fn: Callable) -> Tool:
     """Create a Tool from a typed async function.
 
     Docstring → tool description.
@@ -187,7 +187,10 @@ class AgentResult:
             s = self.steps[step_idx] if step_idx < len(self.steps) else None
             header = f"Step {step_idx + 1}"
             if s:
-                header += f"  [{s.input_tokens} in / {s.cached_tokens} cached / {s.cache_rate:.0%} / ${s.cost_usd:.5f} / {s.elapsed_ms:.0f}ms]"
+                header += (
+                    f"  [{s.input_tokens} in / {s.cached_tokens} cached / "
+                    f"{s.cache_rate:.0%} / ${s.cost_usd:.5f} / {s.elapsed_ms:.0f}ms]"
+                )
             lines.append(header)
             for e in events:
                 if e.type == "thought":

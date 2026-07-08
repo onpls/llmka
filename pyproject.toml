@@ -12,6 +12,20 @@ dependencies = [
 [tool.poetry]
 packages = [{include = "llmka", from = "src"}]
 
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+
+[tool.ruff]
+line-length = 88
+src = ["src", "tests", "examples"]
+# target-version is inferred from project.requires-python.
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"

@@ -44,9 +44,7 @@ class GeminiAgent(Agent):
     def _apply_auth(self, request_kwargs: dict) -> None:
         request_kwargs.setdefault("params", {})["key"] = self.api_key
 
-    def _resolve_thinking_budget(
-        self, effort: ReasoningEffort | None
-    ) -> int | None:
+    def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
         if effort is None:
             return None
         max_budget = self._THINKING_MAX.get(self.model)
@@ -127,11 +125,12 @@ class GeminiAgent(Agent):
     def _parse_step(self, data: dict) -> ParsedStep:
         model_content = data["candidates"][0]["content"]
         parts = model_content.get("parts", [])
-        thoughts = [
-            p["text"] for p in parts if p.get("thought") and "text" in p
-        ]
+        thoughts = [p["text"] for p in parts if p.get("thought") and "text" in p]
         calls = [
-            {"name": p["functionCall"]["name"], "args": p["functionCall"].get("args", {})}
+            {
+                "name": p["functionCall"]["name"],
+                "args": p["functionCall"].get("args", {}),
+            }
             for p in parts
             if "functionCall" in p
         ]
@@ -154,7 +153,7 @@ class GeminiAgent(Agent):
         tool_declarations: list[dict] | None = None,
         ttl_seconds: int = 300,
     ) -> str:
-        """Upload system prompt + tools as explicit CachedContent; return its resource name.
+        """Upload system prompt + tools as CachedContent; return its resource name.
 
         Minimum size: 4096 tokens for gemini-3.5-flash, 2048 for gemini-2.5-flash.
         Raises httpx.HTTPStatusError on failure (including content-too-small).

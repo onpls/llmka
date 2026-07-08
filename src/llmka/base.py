@@ -111,9 +111,7 @@ class Agent(ABC):
         ttl_seconds: int,
     ) -> str | None:
         """Create a provider cache for this call's lifetime. Default: unsupported."""
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support cache_ttl"
-        )
+        raise NotImplementedError(f"{type(self).__name__} does not support cache_ttl")
 
     async def _delete_owned_cache(self, name: str) -> None:
         """Delete a cache created by _create_owned_cache. Default: no-op."""
@@ -197,7 +195,8 @@ class Agent(ABC):
 
             calls = parsed.calls
             if not calls:
-                # No tool call: with terminators set, nudge up to twice before giving up.
+                # No tool call. With terminators set, nudge up to twice
+                # before giving up.
                 if terminators and nudges_sent < 2:
                     nudges_sent += 1
                     nudge_active = True
@@ -264,7 +263,8 @@ class Agent(ABC):
         """Run a ReAct loop; return accumulated contents + per-step usage.
 
         cache_ttl: creates and owns a provider cache for this call's lifetime.
-        cached_content: externally managed cache handle (takes precedence over cache_ttl).
+        cached_content: externally managed cache handle (takes precedence over
+            cache_ttl).
         """
         owned_cache: str | None = None
         if cached_content is None and cache_ttl is not None:

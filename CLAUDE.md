@@ -54,3 +54,16 @@ provider shares one code path. `GeminiAgent` is the pattern to follow.
 - Match the style of surrounding code.
 - Keep abstractions thin and readable; avoid hidden control flow.
 - Add or update tests in `tests/` alongside changes.
+- Comments explain *why*, not *what*; prefer docstrings. No section-divider comments.
+
+## Linting
+
+Ruff (dev group) is the linter and formatter. Run before committing:
+
+```bash
+poetry run ruff check .      # lint (add --fix to auto-fix)
+poetry run ruff format .     # format
+```
+
+Config lives in `[tool.ruff]` in `pyproject.toml`; the target Python version is
+inferred from `requires-python`.
