@@ -10,7 +10,14 @@ import os
 import sys
 from typing import Annotated
 
-from llmka import GeminiModel, ReasoningEffort, create_agent, tool
+from llmka import (
+    GeminiModel,
+    ReasoningEffort,
+    Verdict,
+    create_agent,
+    terminator,
+    tool,
+)
 
 # Stand-in FX table; a real tool would call an FX API over httpx.
 _RATES = {
@@ -61,12 +68,14 @@ async def calculate(
         return f"Error: {exc}"
 
 
-@tool
+@terminator
 async def final_answer(
-    answer: Annotated[str, "The converted amount to report to the user"],
-) -> str:
-    """Report the final converted amount and stop."""
-    return answer
+    answer: Annotated[str, "The result incl. currency code, e.g. '92 EUR'"],
+) -> Verdict:
+    """Submit the final converted amount for validation."""
+    if not any(code in answer for code in ("USD", "EUR", "GBP")):
+        return Verdict(False, "Include the target currency code, e.g. '92 EUR'.")
+    return Verdict(True)
 
 
 SYSTEM_PROMPT = (

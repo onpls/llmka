@@ -20,10 +20,13 @@ from .types import (
     AgentResult,
     ReasoningEffort,
     StepUsage,
+    Terminator,
+    TerminatorHandler,
     Tool,
     ToolCall,
     ToolHandler,
     TraceEvent,
+    Verdict,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,7 +63,7 @@ class Agent[ModelT: StrEnum](ABC):
         api_key: str,
         model: ModelT,
         tools: list[Tool],
-        terminators: list[Tool],
+        terminators: list[Terminator],
         system_prompt: str,
         reasoning_effort: ReasoningEffort | None,
         max_steps: int,
@@ -74,14 +77,16 @@ class Agent[ModelT: StrEnum](ABC):
         self.reasoning_effort = reasoning_effort
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
-        # Terminators are exposed to the model like any other tool; their names also
-        # mark which calls end the loop.
-        all_tools = self.tools + self.terminators
-        self._tool_declarations = [t.declaration for t in all_tools]
-        self._tool_handlers = {t.declaration["name"]: t.handler for t in all_tools}
-        self._terminator_names = frozenset(
-            t.declaration["name"] for t in self.terminators
-        )
+        # Terminators are exposed to the model like any other tool, but validate the
+        # submission (their names end the loop only when the verdict is accepted).
+        self._tool_declarations = [t.declaration for t in self.tools] + [
+            t.declaration for t in self.terminators
+        ]
+        self._tool_handlers = {t.declaration["name"]: t.handler for t in self.tools}
+        self._terminator_validators = {
+            t.declaration["name"]: t.validate for t in self.terminators
+        }
+        self._terminator_names = frozenset(self._terminator_validators)
 
     @abstractmethod
     def _endpoint(self) -> str:
@@ -167,14 +172,32 @@ class Agent[ModelT: StrEnum](ABC):
             logger.warning("%s: tool %r raised: %s", type(self).__name__, name, exc)
             return f"Error: {exc}"
 
-    async def _dispatch(
-        self, calls: list[dict], handlers: dict[str, ToolHandler]
-    ) -> list[str]:
-        return list(
-            await asyncio.gather(
-                *[self._call_tool(c["name"], c["args"], handlers) for c in calls]
+    async def _call_terminator(
+        self, name: str, args: dict, validators: dict[str, TerminatorHandler]
+    ) -> Verdict:
+        try:
+            return await validators[name](args)
+        except Exception as exc:
+            # A crashing validator rejects — surface the error as a hint.
+            logger.warning(
+                "%s: terminator %r raised: %s", type(self).__name__, name, exc
             )
-        )
+            return Verdict(accepted=False, feedback=f"Error: {exc}")
+
+    async def _dispatch(
+        self,
+        calls: list[dict],
+        handlers: dict[str, ToolHandler],
+        terminator_validators: dict[str, TerminatorHandler],
+    ) -> list[str | Verdict]:
+        async def one(c: dict) -> str | Verdict:
+            if c["name"] in terminator_validators:
+                return await self._call_terminator(
+                    c["name"], c["args"], terminator_validators
+                )
+            return await self._call_tool(c["name"], c["args"], handlers)
+
+        return list(await asyncio.gather(*[one(c) for c in calls]))
 
     async def _react_loop(
         self,
@@ -183,6 +206,7 @@ class Agent[ModelT: StrEnum](ABC):
         system_prompt: str,
         tool_declarations: list[dict] | None,
         tool_handlers: dict[str, ToolHandler],
+        terminator_validators: dict[str, TerminatorHandler],
         contents: list[dict],
         terminators: frozenset[str],
         cached_content: str | None,
@@ -195,6 +219,7 @@ class Agent[ModelT: StrEnum](ABC):
         trace: list[TraceEvent] = []
         nudges_sent = 0
         nudge_active = False
+        terminator_hit: str | None = None
 
         for step in range(max_steps):
             body = self._build_body(
@@ -237,7 +262,22 @@ class Agent[ModelT: StrEnum](ABC):
                 break
 
             nudge_active = False
-            results = await self._dispatch(calls, tool_handlers)
+            outcomes = await self._dispatch(calls, tool_handlers, terminator_validators)
+            # A terminator yields a Verdict; its feedback becomes the transcript result
+            # and, when accepted, ends the loop. Regular tools yield their str result.
+            result_texts: list[str] = []
+            accepted_name: str | None = None
+            for c, outcome in zip(calls, outcomes, strict=True):
+                if isinstance(outcome, Verdict):
+                    result_texts.append(
+                        outcome.feedback
+                        or ("accepted" if outcome.accepted else "rejected")
+                    )
+                    if outcome.accepted and accepted_name is None:
+                        accepted_name = c["name"]
+                else:
+                    result_texts.append(outcome)
+
             all_tool_calls.extend(
                 ToolCall(name=c["name"], args=c["args"]) for c in calls
             )
@@ -247,23 +287,22 @@ class Agent[ModelT: StrEnum](ABC):
                         step=step, type="tool_call", name=c["name"], args=c["args"]
                     )
                 )
-            for c, result in zip(calls, results, strict=True):
+            for c, text in zip(calls, result_texts, strict=True):
                 trace.append(
-                    TraceEvent(
-                        step=step, type="tool_result", name=c["name"], text=str(result)
-                    )
+                    TraceEvent(step=step, type="tool_result", name=c["name"], text=text)
                 )
 
-            all_contents.append(self._format_tool_results(calls, results))
-            if any(c["name"] in terminators for c in calls):
+            all_contents.append(self._format_tool_results(calls, result_texts))
+            # Rejections do not break: the hint is already in the transcript, so the
+            # model retries on the next step.
+            if accepted_name is not None:
+                terminator_hit = accepted_name
                 break
 
         return AgentResult(
             contents=all_contents,
             tool_calls=all_tool_calls,
-            terminator=next(
-                (tc.name for tc in all_tool_calls if tc.name in terminators), None
-            ),
+            terminator=terminator_hit,
             steps=steps,
             trace=trace,
         )
@@ -301,6 +340,7 @@ class Agent[ModelT: StrEnum](ABC):
                     system_prompt=self.system_prompt,
                     tool_declarations=self._tool_declarations,
                     tool_handlers=self._tool_handlers,
+                    terminator_validators=self._terminator_validators,
                     contents=contents,
                     terminators=self._terminator_names,
                     cached_content=cached_content,

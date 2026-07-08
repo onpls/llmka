@@ -71,6 +71,27 @@ The `@tool` decorator turns the function's type hints and docstring into a JSON-
 tool declaration; `AgentResult` aggregates per-step token usage, cost, and a readable
 trace.
 
+### Validated termination
+
+Terminators are passed separately (`terminators=[...]`) and *validate* the model's
+submission instead of blindly ending the loop. A `@terminator` returns a `Verdict`:
+when accepted the loop stops and `AgentResult.terminator` is set to its name; when
+rejected the `feedback` is shown to the model as the tool result and the loop continues,
+so the model can correct and resubmit (bounded by `max_steps`).
+
+```python
+from llmka import terminator, Verdict
+
+@terminator
+async def final_answer(answer: Annotated[str, "The result, e.g. '92 EUR'"]) -> Verdict:
+    """Submit the final answer for validation."""
+    if not any(code in answer for code in ("USD", "EUR", "GBP")):
+        return Verdict(False, "Include the target currency code, e.g. '92 EUR'.")
+    return Verdict(True)
+```
+
+A terminator that never rejects is just `return Verdict(True)`.
+
 ### `create_agent`: pick the provider from the model
 
 `create_agent` selects the provider subclass from the model enum, so you don't import a

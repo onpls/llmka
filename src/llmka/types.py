@@ -27,6 +27,27 @@ class Tool:
     handler: ToolHandler
 
 
+@dataclass
+class Verdict:
+    """A terminator's ruling on a submission.
+
+    accepted ends the loop; on rejection, feedback is shown to the model as the tool
+    result so it can correct and resubmit.
+    """
+
+    accepted: bool
+    feedback: str = ""
+
+
+TerminatorHandler = Callable[[dict], Awaitable[Verdict]]
+
+
+@dataclass
+class Terminator:
+    declaration: dict
+    validate: TerminatorHandler
+
+
 def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
     """Convert a Python type annotation to (json_schema, is_optional, description)."""
     description: str | None = None
@@ -70,12 +91,15 @@ def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
     return {"type": "string"}, is_optional, description  # fallback
 
 
-def tool(fn: Callable) -> Tool:
-    """Create a Tool from a typed async function.
+def _declaration_and_invoker(fn: Callable) -> tuple[dict, Callable]:
+    """Build a function's JSON declaration and an args-dict → call invoker.
 
-    Docstring → tool description.
+    Docstring → description.
     Annotated[T, "desc"] → per-parameter description in JSON schema.
     T | None or a default value → not required in schema.
+
+    The invoker returns whatever ``fn`` returns (a str for tools, a Verdict for
+    terminators), so `tool` and `terminator` share this builder.
     """
     hints = typing.get_type_hints(fn, include_extras=True)
     sig = inspect.signature(fn)
@@ -104,7 +128,7 @@ def tool(fn: Callable) -> Tool:
         "parameters": parameters,
     }
 
-    async def handler(args: dict) -> str:
+    async def invoke(args: dict):
         kwargs: dict = {}
         for name, param in sig.parameters.items():
             if name in args:
@@ -114,7 +138,23 @@ def tool(fn: Callable) -> Tool:
             # else: has a Python default — omit, let Python apply it
         return await fn(**kwargs)
 
-    return Tool(declaration=declaration, handler=handler)
+    return declaration, invoke
+
+
+def tool(fn: Callable) -> Tool:
+    """Create a Tool from a typed async function returning a str result."""
+    declaration, invoke = _declaration_and_invoker(fn)
+    return Tool(declaration=declaration, handler=invoke)
+
+
+def terminator(fn: Callable) -> Terminator:
+    """Create a Terminator from a typed async function returning a Verdict.
+
+    Like `tool`, but the function validates the model's submission: it returns a
+    Verdict, and the ReAct loop ends only when one is accepted.
+    """
+    declaration, invoke = _declaration_and_invoker(fn)
+    return Terminator(declaration=declaration, validate=invoke)
 
 
 @dataclass

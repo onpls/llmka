@@ -7,10 +7,13 @@ from .types import (
     AgentResult,
     ReasoningEffort,
     StepUsage,
+    Terminator,
     Tool,
     ToolCall,
     ToolHandler,
     TraceEvent,
+    Verdict,
+    terminator,
     tool,
 )
 
@@ -28,5 +31,8 @@ __all__ = [
     "ToolCall",
     "ToolHandler",
     "TraceEvent",
+    "Terminator",
+    "Verdict",
     "tool",
+    "terminator",
 ]
