@@ -11,6 +11,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 import httpx
@@ -43,35 +44,36 @@ class ParsedStep:
     calls: list[dict] = field(default_factory=list)
 
 
-class Agent(ABC):
+class Agent[ModelT: StrEnum](ABC):
     """Base class for raw-HTTP ReAct agents.
 
-    Subclasses set ``default_model`` and implement the abstract hooks; ``run`` and
-    ``_react_loop`` are shared across all providers.
+    ``ModelT`` is each provider's model enum, so a wrong or bare model string is a
+    type error at the call site rather than a 404 at runtime. Subclasses bind it and
+    implement the abstract hooks; ``run`` and ``_react_loop`` are shared across all
+    providers. Every constructor argument is required — callers state the full
+    configuration explicitly.
     """
-
-    default_model: str = ""
 
     def __init__(
         self,
         *,
         api_key: str,
-        model: str | None = None,
-        tools: list[Tool] | None = None,
-        system_prompt: str = "",
-        terminators: frozenset[str] = frozenset(),
-        reasoning_effort: ReasoningEffort | None = None,
-        max_steps: int = 15,
-        timeout: float = 90.0,
+        model: ModelT,
+        tools: list[Tool],
+        system_prompt: str,
+        terminators: frozenset[str],
+        reasoning_effort: ReasoningEffort | None,
+        max_steps: int,
+        timeout_seconds: float,
     ) -> None:
         self.api_key = api_key
-        self.model = model or self.default_model
+        self.model: ModelT = model
         self.system_prompt = system_prompt
         self.terminators = terminators
         self.reasoning_effort = reasoning_effort
         self.max_steps = max_steps
-        self.timeout = timeout
-        self.tools = list(tools or [])
+        self.timeout_seconds = timeout_seconds
+        self.tools = list(tools)
         self._tool_declarations = [t.declaration for t in self.tools]
         self._tool_handlers = {t.declaration["name"]: t.handler for t in self.tools}
 
@@ -286,7 +288,7 @@ class Agent(ABC):
 
         thinking_budget = self._resolve_thinking_budget(self.reasoning_effort)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             try:
                 return await self._react_loop(
                     client=client,

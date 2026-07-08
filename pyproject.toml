@@ -15,6 +15,11 @@ packages = [{include = "llmka", from = "src"}]
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
 
+[tool.pyright]
+# src/ layout: let the analyzer resolve `llmka` without an installed package,
+# so go-to-definition works even when the editor hasn't selected the venv.
+extraPaths = ["src"]
+
 [tool.ruff]
 line-length = 88
 src = ["src", "tests", "examples"]

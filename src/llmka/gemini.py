@@ -1,6 +1,7 @@
 """Raw-HTTP Gemini ReAct agent — no LangChain, no LangGraph, only httpx."""
 
 import logging
+from enum import StrEnum
 from typing import Any
 
 import httpx
@@ -14,20 +15,25 @@ _API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _CACHE_BASE = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
 
 
-class GeminiAgent(Agent):
+class GeminiModel(StrEnum):
+    """Supported Gemini models. StrEnum so members double as the API model string."""
+
+    FLASH_3_5 = "gemini-3.5-flash"
+    FLASH_2_5 = "gemini-2.5-flash"
+
+
+class GeminiAgent(Agent[GeminiModel]):
     """Gemini ReAct agent over the Generative Language REST API."""
 
-    default_model = "gemini-3.5-flash"
-
     # model -> (input $/M, cached $/M, output $/M)
-    _PRICING: dict[str, tuple[float, float, float]] = {
-        "gemini-3.5-flash": (1.50, 0.15, 3.50),
-        "gemini-2.5-flash": (0.30, 0.03, 1.00),
+    _PRICING: dict[GeminiModel, tuple[float, float, float]] = {
+        GeminiModel.FLASH_3_5: (1.50, 0.15, 3.50),
+        GeminiModel.FLASH_2_5: (0.30, 0.03, 1.00),
     }
 
-    _THINKING_MAX: dict[str, int] = {
-        "gemini-3.5-flash": 24576,
-        "gemini-2.5-flash": 24576,
+    _THINKING_MAX: dict[GeminiModel, int] = {
+        GeminiModel.FLASH_3_5: 24576,
+        GeminiModel.FLASH_2_5: 24576,
     }
 
     _BUDGET_MAP: dict[int, int] = {
@@ -59,7 +65,7 @@ class GeminiAgent(Agent):
         self, input_tokens: int, cached_tokens: int, output_tokens: int
     ) -> float:
         in_rate, cache_rate, out_rate = self._PRICING.get(
-            self.model, self._PRICING["gemini-2.5-flash"]
+            self.model, self._PRICING[GeminiModel.FLASH_2_5]
         )
         uncached = max(0, input_tokens - cached_tokens)
         return (
@@ -167,7 +173,7 @@ class GeminiAgent(Agent):
         if tool_declarations:
             body["tools"] = [{"functionDeclarations": tool_declarations}]
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             resp = await client.post(
                 _CACHE_BASE, params={"key": self.api_key}, json=body
             )
@@ -178,7 +184,7 @@ class GeminiAgent(Agent):
 
     async def delete_cache(self, *, name: str) -> None:
         """Delete a CachedContent by resource name."""
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             resp = await client.delete(
                 f"https://generativelanguage.googleapis.com/v1beta/{name}",
                 params={"key": self.api_key},

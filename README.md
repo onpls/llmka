@@ -40,7 +40,7 @@ Define tools as typed async functions and run a provider ReAct loop:
 import asyncio
 from typing import Annotated
 
-from llmka import tool, GeminiAgent
+from llmka import tool, GeminiAgent, GeminiModel, ReasoningEffort
 
 @tool
 async def get_weather(city: Annotated[str, "City to look up"]) -> str:
@@ -50,9 +50,13 @@ async def get_weather(city: Annotated[str, "City to look up"]) -> str:
 async def main():
     agent = GeminiAgent(
         api_key="...",
-        model="gemini-3.5-flash",
+        model=GeminiModel.FLASH_3_5,
         tools=[get_weather],
         system_prompt="You are a helpful assistant.",
+        terminators=frozenset(),
+        reasoning_effort=ReasoningEffort.LOW,
+        max_steps=15,
+        timeout_seconds=90.0,
     )
     result = await agent.run(
         [{"role": "user", "parts": [{"text": "Weather in Prague?"}]}]

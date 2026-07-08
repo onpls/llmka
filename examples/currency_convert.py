@@ -10,7 +10,7 @@ import os
 import sys
 from typing import Annotated
 
-from llmka import GeminiAgent, tool
+from llmka import GeminiAgent, GeminiModel, ReasoningEffort, tool
 
 # Stand-in FX table; a real tool would call an FX API over httpx.
 _RATES = {
@@ -79,9 +79,13 @@ SYSTEM_PROMPT = (
 async def main(query: str) -> None:
     agent = GeminiAgent(
         api_key=os.environ["GEMINI_API_KEY"],
+        model=GeminiModel.FLASH_3_5,
         tools=[get_exchange_rate, calculate, final_answer],
         system_prompt=SYSTEM_PROMPT,
         terminators=frozenset({"final_answer"}),
+        reasoning_effort=ReasoningEffort.LOW,
+        max_steps=15,
+        timeout_seconds=90.0,
     )
     result = await agent.run([{"role": "user", "parts": [{"text": query}]}])
     print(result.format_trace())
