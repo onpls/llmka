@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from .base import Agent
 from .gemini import GeminiAgent, GeminiModel
-from .types import ReasoningEffort, Tool
+from .types import ReasoningEffort, Terminator, Tool
 
 # The typed "single model" surface; grows to `GeminiModel | GptModel | ...`.
 type AnyModel = GeminiModel
@@ -26,7 +26,7 @@ def create_agent(
     api_key: str,
     model: AnyModel,
     tools: list[Tool],
-    terminators: list[Tool],
+    terminators: list[Terminator],
     system_prompt: str,
     reasoning_effort: ReasoningEffort | None,
     max_steps: int,

@@ -19,8 +19,11 @@ build on directly:
 If a feature can only be built by pulling in LangChain, LangGraph, or a similar
 framework, it does not belong in `llmka`.
 
-The single runtime dependency is [`httpx`](https://www.python-httpx.org/) — a low-level
-async HTTP client. Providers are talked to over raw HTTP, not through their SDKs.
+Runtime dependencies are kept to two focused libraries:
+[`httpx`](https://www.python-httpx.org/) for raw-HTTP provider calls and
+[`pydantic`](https://docs.pydantic.dev/) for validating structured results. Providers
+are talked to over raw HTTP, not through their SDKs — and neither dependency is an agent
+framework.
 
 ## Requirements
 
@@ -91,6 +94,44 @@ async def final_answer(answer: Annotated[str, "The result, e.g. '92 EUR'"]) -> V
 ```
 
 A terminator that never rejects is just `return Verdict(True)`.
+
+### Structured output from a Pydantic model
+
+`model_terminator(Model)` turns a Pydantic model into a validating terminator — this is
+the idiomatic way to get typed, structured output. The model's fields (and their
+`Field(description=...)`) become the tool schema the LLM fills; each submission is
+checked with `Model.model_validate`, and a `ValidationError` is fed back as the
+correction hint. `submit.parse(result)` returns the accepted, typed instance:
+
+```python
+from pydantic import BaseModel, Field, field_validator
+from llmka import create_agent, model_terminator, GeminiModel, ReasoningEffort
+
+class Contact(BaseModel):
+    name: str = Field(description="Person's full name")
+    email: str = Field(description="Email address")
+    company: str | None = Field(default=None, description="Company or organization")
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v: str) -> str:
+        if "@" not in v:
+            raise ValueError("must be a valid address")
+        return v
+
+submit = model_terminator(Contact)              # ModelTerminator[Contact]
+agent = create_agent(
+    api_key="...", model=GeminiModel.FLASH_3_5, tools=[], terminators=[submit],
+    system_prompt="Extract the contact and submit it.",
+    reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
+)
+result = await agent.run([{"role": "user", "parts": [{"text": "Jane, jane@acme.io"}]}])
+contact = submit.parse(result)                  # Contact | None, already validated
+```
+
+An agent with no tools and one such terminator *is* a structured-extraction call — no
+separate machinery. See `examples/extract_contact.py`. (Field schemas are flat; a field
+whose type is another model currently falls back to a string.)
 
 ### `create_agent`: pick the provider from the model
 

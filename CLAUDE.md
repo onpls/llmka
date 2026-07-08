@@ -22,23 +22,32 @@ Python standard library and direct provider HTTP calls over pulling in a framewo
 If a task seems to require one of the above frameworks, stop and flag it rather than
 adding the dependency.
 
-Keep `dependencies` in `pyproject.toml` minimal. The only runtime dependency is
-`httpx` — a low-level async HTTP client, deliberately used instead of any provider
-SDK or agent framework. Providers are talked to over raw HTTP. Any additional runtime
+Keep `dependencies` in `pyproject.toml` minimal. There are two runtime dependencies:
+`httpx` (a low-level async HTTP client — providers are talked to over raw HTTP, not via
+their SDKs) and `pydantic` (for validating structured submissions). Neither is an agent
+framework, so both are consistent with the principle above. Any additional runtime
 dependency should be justified and, ideally, discussed before being added.
 
 ## Layout
 
 - `src/llmka/` — package source
   - `types.py` — provider-agnostic types: `Tool`/`tool()` (typed-async-function →
-    JSON-schema tool declaration), `ReasoningEffort`, `StepUsage`, `ToolCall`,
-    `TraceEvent`, `AgentResult` (usage/cost aggregation + `format_trace`).
+    JSON-schema declaration), `Terminator`/`terminator()` + `Verdict` (validating
+    terminators — accepted ends the loop, rejected feeds the feedback back as a hint),
+    `ReasoningEffort`, `StepUsage`, `ToolCall`, `TraceEvent`, `AgentResult`
+    (usage/cost aggregation + `format_trace`).
   - `base.py` — `Agent` ABC. Holds the shared ReAct loop (tool dispatch, nudging,
-    tracing, terminator handling, usage accounting) and defines the abstract hooks a
+    tracing, terminator validation, usage accounting) and defines the abstract hooks a
     provider must implement.
   - `gemini.py` — `GeminiAgent(Agent)`: the reference provider, implementing the hooks
     over the Generative Language REST API plus explicit-cache helpers
     (`create_cache`/`delete_cache`).
+  - `factory.py` — `create_agent(...)` picks the provider subclass from the model enum
+    (`AnyModel` union) via a small registry.
+  - `structured.py` — `model_terminator(Model)`: build a validating terminator straight
+    from a Pydantic model (fields → schema, `model_validate` → `Verdict`), with
+    `.parse(result)` returning the typed instance.
+- `examples/` — runnable examples (`currency_convert.py`, `extract_contact.py`)
 - `tests/` — test suite
 
 ## Adding a provider

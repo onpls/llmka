@@ -3,6 +3,7 @@
 from .base import Agent, ParsedStep
 from .factory import AnyModel, create_agent
 from .gemini import GeminiAgent, GeminiModel
+from .structured import ModelTerminator, model_terminator
 from .types import (
     AgentResult,
     ReasoningEffort,
@@ -35,4 +36,6 @@ __all__ = [
     "Verdict",
     "tool",
     "terminator",
+    "model_terminator",
+    "ModelTerminator",
 ]
