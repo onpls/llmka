@@ -40,7 +40,7 @@ Define tools as typed async functions and run a provider ReAct loop:
 import asyncio
 from typing import Annotated
 
-from llmka import tool, gemini
+from llmka import tool, GeminiAgent
 
 @tool
 async def get_weather(city: Annotated[str, "City to look up"]) -> str:
@@ -49,9 +49,8 @@ async def get_weather(city: Annotated[str, "City to look up"]) -> str:
 
 async def main():
     tools = [get_weather]
-    result = await gemini.run(
-        api_key="...",
-        model="gemini-3.5-flash",
+    agent = GeminiAgent(api_key="...", model="gemini-3.5-flash")
+    result = await agent.run(
         system_prompt="You are a helpful assistant.",
         tool_declarations=[t.declaration for t in tools],
         tool_handlers={t.declaration["name"]: t.handler for t in tools},
@@ -66,6 +65,13 @@ asyncio.run(main())
 The `@tool` decorator turns the function's type hints and docstring into a JSON-schema
 tool declaration; `AgentResult` aggregates per-step token usage, cost, and a readable
 trace.
+
+## Adding a provider
+
+The ReAct loop lives once in the `Agent` base class. A new provider subclasses it and
+implements only the parts that differ — endpoint/auth, request-body shape, response
+parsing, and tool-result formatting — without touching the loop, tracing, or usage
+accounting. `GeminiAgent` is the reference implementation.
 
 ## Status
 

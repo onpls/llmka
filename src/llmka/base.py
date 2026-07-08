@@ -1,0 +1,293 @@
+"""Abstract base for raw-HTTP, framework-free ReAct agents.
+
+The ReAct loop is provider-agnostic and lives here as a concrete method. Each
+provider subclass implements only the narrow hooks that actually differ:
+endpoint/auth, request-body shape, response parsing, and tool-result formatting.
+No LangChain, no LangGraph — only httpx.
+"""
+
+import asyncio
+import logging
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from .types import (
+    AgentResult,
+    ReasoningEffort,
+    StepUsage,
+    ToolCall,
+    ToolHandler,
+    TraceEvent,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ParsedStep:
+    """Provider-neutral view of one model response.
+
+    model_message is appended to the transcript verbatim, so it must stay in the
+    provider's native shape. calls are normalized to dicts with at least "name" and
+    "args"; a provider may attach extra keys (e.g. a call id) that its own
+    _format_tool_results reads back.
+    """
+
+    model_message: dict
+    thoughts: list[str] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)
+
+
+class Agent(ABC):
+    """Base class for raw-HTTP ReAct agents.
+
+    Subclasses set ``default_model`` and implement the abstract hooks; ``run`` and
+    ``_react_loop`` are shared across all providers.
+    """
+
+    default_model: str = ""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str | None = None,
+        timeout: float = 90.0,
+    ) -> None:
+        self.api_key = api_key
+        self.model = model or self.default_model
+        self.timeout = timeout
+
+    @abstractmethod
+    def _endpoint(self) -> str:
+        """Full URL for the generate call (may depend on self.model)."""
+
+    @abstractmethod
+    def _apply_auth(self, request_kwargs: dict) -> None:
+        """Mutate httpx request kwargs (params/headers) to carry credentials."""
+
+    @abstractmethod
+    def _build_body(
+        self,
+        *,
+        step: int,
+        contents: list[dict],
+        system_prompt: str,
+        tool_declarations: list[dict] | None,
+        cached_content: str | None,
+        thinking_budget: int | None,
+        allowed_tools: frozenset[str] | None,
+    ) -> dict[str, Any]:
+        """Build the JSON request body for one step."""
+
+    @abstractmethod
+    def _parse_step(self, data: dict) -> ParsedStep:
+        """Extract the model message, thoughts, and tool calls from a response."""
+
+    @abstractmethod
+    def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
+        """Extract token usage / cost from a response."""
+
+    @abstractmethod
+    def _format_tool_results(self, calls: list[dict], results: list[str]) -> dict:
+        """Build the transcript message carrying tool outputs back to the model."""
+
+    @abstractmethod
+    def _nudge_message(self, text: str) -> dict:
+        """Build a transcript message that nudges the model to call a terminator."""
+
+    def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
+        """Map a ReasoningEffort to a provider thinking budget. Default: unsupported."""
+        return None
+
+    async def _create_owned_cache(
+        self,
+        system_prompt: str,
+        tool_declarations: list[dict] | None,
+        ttl_seconds: int,
+    ) -> str | None:
+        """Create a provider cache for this call's lifetime. Default: unsupported."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support cache_ttl"
+        )
+
+    async def _delete_owned_cache(self, name: str) -> None:
+        """Delete a cache created by _create_owned_cache. Default: no-op."""
+        return None
+
+    async def _generate(
+        self, client: httpx.AsyncClient, body: dict
+    ) -> tuple[dict, float]:
+        request_kwargs: dict = {"json": body}
+        self._apply_auth(request_kwargs)
+        url = self._endpoint()
+        t0 = time.monotonic()
+        for attempt in range(3):
+            resp = await client.post(url, **request_kwargs)
+            if resp.status_code < 500:  # retry only server-side failures
+                break
+            await asyncio.sleep(2**attempt)
+        resp.raise_for_status()
+        return resp.json(), (time.monotonic() - t0) * 1000
+
+    async def _call_tool(
+        self, name: str, args: dict, handlers: dict[str, ToolHandler]
+    ) -> str:
+        try:
+            return (
+                await handlers[name](args)
+                if name in handlers
+                else f"Unknown tool: {name}"
+            )
+        except Exception as exc:
+            # A raising tool must not kill the loop — feed the error back to the model.
+            logger.warning("%s: tool %r raised: %s", type(self).__name__, name, exc)
+            return f"Error: {exc}"
+
+    async def _dispatch(
+        self, calls: list[dict], handlers: dict[str, ToolHandler]
+    ) -> list[str]:
+        return list(
+            await asyncio.gather(
+                *[self._call_tool(c["name"], c["args"], handlers) for c in calls]
+            )
+        )
+
+    async def _react_loop(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        system_prompt: str,
+        tool_declarations: list[dict] | None,
+        tool_handlers: dict[str, ToolHandler],
+        contents: list[dict],
+        terminators: frozenset[str],
+        cached_content: str | None,
+        thinking_budget: int | None,
+        max_steps: int,
+    ) -> AgentResult:
+        all_contents = list(contents)
+        all_tool_calls: list[ToolCall] = []
+        steps: list[StepUsage] = []
+        trace: list[TraceEvent] = []
+        nudges_sent = 0
+        nudge_active = False
+
+        for step in range(max_steps):
+            body = self._build_body(
+                step=step,
+                contents=all_contents,
+                system_prompt=system_prompt,
+                tool_declarations=tool_declarations,
+                cached_content=cached_content,
+                thinking_budget=thinking_budget,
+                allowed_tools=terminators if nudge_active else None,
+            )
+            data, elapsed_ms = await self._generate(client, body)
+            steps.append(self._parse_usage(data, elapsed_ms))
+
+            parsed = self._parse_step(data)
+            all_contents.append(parsed.model_message)
+            for text in parsed.thoughts:
+                trace.append(TraceEvent(step=step, type="thought", text=text))
+
+            calls = parsed.calls
+            if not calls:
+                # No tool call: with terminators set, nudge up to twice before giving up.
+                if terminators and nudges_sent < 2:
+                    nudges_sent += 1
+                    nudge_active = True
+                    nudge = (
+                        f"You must call one of: {', '.join(sorted(terminators))}. "
+                        "Do not return a bare text response."
+                    )
+                    logger.warning(
+                        "%s: no tool call on step %d, nudge %d/2",
+                        type(self).__name__,
+                        step,
+                        nudges_sent,
+                    )
+                    trace.append(TraceEvent(step=step, type="nudge", text=nudge))
+                    all_contents.append(self._nudge_message(nudge))
+                    continue
+                break
+
+            nudge_active = False
+            results = await self._dispatch(calls, tool_handlers)
+            all_tool_calls.extend(
+                ToolCall(name=c["name"], args=c["args"]) for c in calls
+            )
+            for c in calls:
+                trace.append(
+                    TraceEvent(
+                        step=step, type="tool_call", name=c["name"], args=c["args"]
+                    )
+                )
+            for c, result in zip(calls, results, strict=True):
+                trace.append(
+                    TraceEvent(
+                        step=step, type="tool_result", name=c["name"], text=str(result)
+                    )
+                )
+
+            all_contents.append(self._format_tool_results(calls, results))
+            if any(c["name"] in terminators for c in calls):
+                break
+
+        return AgentResult(
+            contents=all_contents,
+            tool_calls=all_tool_calls,
+            terminator=next(
+                (tc.name for tc in all_tool_calls if tc.name in terminators), None
+            ),
+            steps=steps,
+            trace=trace,
+        )
+
+    async def run(
+        self,
+        *,
+        system_prompt: str = "",
+        tool_declarations: list[dict] | None = None,
+        tool_handlers: dict[str, ToolHandler],
+        contents: list[dict],
+        terminators: frozenset[str] = frozenset(),
+        reasoning_effort: ReasoningEffort | None = None,
+        cached_content: str | None = None,
+        cache_ttl: int | None = None,
+        max_steps: int = 15,
+    ) -> AgentResult:
+        """Run a ReAct loop; return accumulated contents + per-step usage.
+
+        cache_ttl: creates and owns a provider cache for this call's lifetime.
+        cached_content: externally managed cache handle (takes precedence over cache_ttl).
+        """
+        owned_cache: str | None = None
+        if cached_content is None and cache_ttl is not None:
+            cached_content = await self._create_owned_cache(
+                system_prompt, tool_declarations, cache_ttl
+            )
+            owned_cache = cached_content
+
+        thinking_budget = self._resolve_thinking_budget(reasoning_effort)
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                return await self._react_loop(
+                    client=client,
+                    system_prompt=system_prompt,
+                    tool_declarations=tool_declarations,
+                    tool_handlers=tool_handlers,
+                    contents=contents,
+                    terminators=terminators,
+                    cached_content=cached_content,
+                    thinking_budget=thinking_budget,
+                    max_steps=max_steps,
+                )
+            finally:
+                if owned_cache:
+                    await self._delete_owned_cache(owned_cache)
