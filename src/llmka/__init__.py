@@ -3,6 +3,7 @@
 from .base import Agent, ParsedStep
 from .factory import AnyModel, create_agent
 from .gemini import GeminiAgent, GeminiModel
+from .messages import Message, Text, ToolResult
 from .structured import ModelTerminator, model_terminator
 from .types import (
     AgentResult,
@@ -38,4 +39,7 @@ __all__ = [
     "terminator",
     "model_terminator",
     "ModelTerminator",
+    "Message",
+    "Text",
+    "ToolResult",
 ]

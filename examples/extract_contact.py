@@ -14,7 +14,7 @@ import sys
 
 from pydantic import BaseModel, Field, field_validator
 
-from llmka import GeminiModel, ReasoningEffort, create_agent, model_terminator
+from llmka import GeminiModel, Message, ReasoningEffort, create_agent, model_terminator
 
 
 class Contact(BaseModel):
@@ -44,7 +44,7 @@ async def main(text: str) -> None:
         max_steps=3,
         timeout_seconds=90.0,
     )
-    result = await agent.run([{"role": "user", "parts": [{"text": text}]}])
+    result = await agent.run([Message.user(text)])
 
     contact = submit.parse(result)  # Contact | None, already validated
     if contact is None:

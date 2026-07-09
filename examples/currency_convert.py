@@ -12,6 +12,7 @@ from typing import Annotated
 
 from llmka import (
     GeminiModel,
+    Message,
     ReasoningEffort,
     Verdict,
     create_agent,
@@ -96,7 +97,7 @@ async def main(query: str) -> None:
         max_steps=15,
         timeout_seconds=90.0,
     )
-    result = await agent.run([{"role": "user", "parts": [{"text": query}]}])
+    result = await agent.run([Message.user(query)])
     print(result.format_trace())
     print(f"\ncost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")
 

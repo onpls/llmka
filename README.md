@@ -43,7 +43,7 @@ Define tools as typed async functions and run a provider ReAct loop:
 import asyncio
 from typing import Annotated
 
-from llmka import tool, GeminiAgent, GeminiModel, ReasoningEffort
+from llmka import tool, Message, GeminiAgent, GeminiModel, ReasoningEffort
 
 @tool
 async def get_weather(city: Annotated[str, "City to look up"]) -> str:
@@ -61,9 +61,7 @@ async def main():
         max_steps=15,
         timeout_seconds=90.0,
     )
-    result = await agent.run(
-        [{"role": "user", "parts": [{"text": "Weather in Prague?"}]}]
-    )
+    result = await agent.run([Message.user("Weather in Prague?")])
     print(result.format_trace())
     print(f"cost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")
 
@@ -105,7 +103,7 @@ correction hint. `submit.parse(result)` returns the accepted, typed instance:
 
 ```python
 from pydantic import BaseModel, Field, field_validator
-from llmka import create_agent, model_terminator, GeminiModel, ReasoningEffort
+from llmka import create_agent, model_terminator, Message, GeminiModel, ReasoningEffort
 
 class Contact(BaseModel):
     name: str = Field(description="Person's full name")
@@ -125,7 +123,7 @@ agent = create_agent(
     system_prompt="Extract the contact and submit it.",
     reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
 )
-result = await agent.run([{"role": "user", "parts": [{"text": "Jane, jane@acme.io"}]}])
+result = await agent.run([Message.user("Jane, jane@acme.io")])
 contact = submit.parse(result)                  # Contact | None, already validated
 ```
 
@@ -155,12 +153,19 @@ agent = create_agent(
 
 ## Adding a provider
 
-The ReAct loop lives once in the `Agent` base class. A new provider subclasses it and
-implements only the parts that differ — endpoint/auth, request-body shape, response
-parsing, and tool-result formatting — without touching the loop, tracing, or usage
-accounting. `GeminiAgent` is the reference implementation. To make it reachable from
-`create_agent`, add its model enum to `AnyModel` and one line to `_REGISTRY` in
-`factory.py`.
+The ReAct loop lives once in the `Agent` base class and works entirely in neutral
+`Message`s (see `messages.py`). A new provider subclasses `Agent` and implements only
+the parts that differ — endpoint/auth, and the two translation hooks: `_build_body`
+(**serialize** neutral messages + config into the provider's request) and `_parse_step`
+(**parse** a response back into a neutral assistant message). It never touches the loop,
+tracing, or usage accounting. `GeminiAgent` is the reference implementation. To make it
+reachable from `create_agent`, add its model enum to `AnyModel` and one line to
+`_REGISTRY` in `factory.py`.
+
+Because messages are neutral, each provider maps them to its own literals — e.g. Gemini
+serializes an assistant turn to `role: "model"` with `functionCall` parts and tool
+results to a `functionResponse` part in a user turn, whereas GPT would use
+`role: "assistant"` with `tool_calls` and a separate `role: "tool"` message.
 
 ## Status
 

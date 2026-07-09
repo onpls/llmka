@@ -1,5 +1,7 @@
 """Shared types for Gemini and GPT ReAct agents."""
 
+from __future__ import annotations
+
 import inspect
 import json
 import types
@@ -7,7 +9,10 @@ import typing
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .messages import Message
 
 
 class ReasoningEffort(IntEnum):
@@ -174,6 +179,7 @@ class StepUsage:
 class ToolCall:
     name: str
     args: dict[str, Any]
+    id: str = ""  # provider call id (GPT); empty for Gemini, which matches by name
 
 
 @dataclass
@@ -187,7 +193,7 @@ class TraceEvent:
 
 @dataclass
 class AgentResult:
-    contents: list[dict]
+    contents: list[Message]
     tool_calls: list[ToolCall] = field(default_factory=list)
     terminator: str | None = None
     steps: list[StepUsage] = field(default_factory=list)

@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from .messages import Message, Text, ToolResult
 from .types import (
     AgentResult,
     ReasoningEffort,
@@ -36,15 +37,12 @@ logger = logging.getLogger(__name__)
 class ParsedStep:
     """Provider-neutral view of one model response.
 
-    model_message is appended to the transcript verbatim, so it must stay in the
-    provider's native shape. calls are normalized to dicts with at least "name" and
-    "args"; a provider may attach extra keys (e.g. a call id) that its own
-    _format_tool_results reads back.
+    ``message`` is the assistant turn (text + any tool calls) to append to the
+    transcript; ``thoughts`` is reasoning text surfaced only in the trace.
     """
 
-    model_message: dict
+    message: Message
     thoughts: list[str] = field(default_factory=list)
-    calls: list[dict] = field(default_factory=list)
 
 
 class Agent[ModelT: StrEnum](ABC):
@@ -101,30 +99,22 @@ class Agent[ModelT: StrEnum](ABC):
         self,
         *,
         step: int,
-        contents: list[dict],
+        messages: list[Message],
         system_prompt: str,
         tool_declarations: list[dict] | None,
         cached_content: str | None,
         thinking_budget: int | None,
         allowed_tools: frozenset[str] | None,
     ) -> dict[str, Any]:
-        """Build the JSON request body for one step."""
+        """Serialize the neutral messages + config into the provider request body."""
 
     @abstractmethod
     def _parse_step(self, data: dict) -> ParsedStep:
-        """Extract the model message, thoughts, and tool calls from a response."""
+        """Parse a response into a neutral assistant message + thoughts."""
 
     @abstractmethod
     def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
         """Extract token usage / cost from a response."""
-
-    @abstractmethod
-    def _format_tool_results(self, calls: list[dict], results: list[str]) -> dict:
-        """Build the transcript message carrying tool outputs back to the model."""
-
-    @abstractmethod
-    def _nudge_message(self, text: str) -> dict:
-        """Build a transcript message that nudges the model to call a terminator."""
 
     def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
         """Map a ReasoningEffort to a provider thinking budget. Default: unsupported."""
@@ -155,7 +145,13 @@ class Agent[ModelT: StrEnum](ABC):
             if resp.status_code < 500:  # retry only server-side failures
                 break
             await asyncio.sleep(2**attempt)
-        resp.raise_for_status()
+        if resp.is_error:
+            # Surface the provider's error body — a bare status hides the reason.
+            raise httpx.HTTPStatusError(
+                f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
+                request=resp.request,
+                response=resp,
+            )
         return resp.json(), (time.monotonic() - t0) * 1000
 
     async def _call_tool(
@@ -186,16 +182,16 @@ class Agent[ModelT: StrEnum](ABC):
 
     async def _dispatch(
         self,
-        calls: list[dict],
+        calls: list[ToolCall],
         handlers: dict[str, ToolHandler],
         terminator_validators: dict[str, TerminatorHandler],
     ) -> list[str | Verdict]:
-        async def one(c: dict) -> str | Verdict:
-            if c["name"] in terminator_validators:
+        async def one(c: ToolCall) -> str | Verdict:
+            if c.name in terminator_validators:
                 return await self._call_terminator(
-                    c["name"], c["args"], terminator_validators
+                    c.name, c.args, terminator_validators
                 )
-            return await self._call_tool(c["name"], c["args"], handlers)
+            return await self._call_tool(c.name, c.args, handlers)
 
         return list(await asyncio.gather(*[one(c) for c in calls]))
 
@@ -207,13 +203,13 @@ class Agent[ModelT: StrEnum](ABC):
         tool_declarations: list[dict] | None,
         tool_handlers: dict[str, ToolHandler],
         terminator_validators: dict[str, TerminatorHandler],
-        contents: list[dict],
+        messages: list[Message],
         terminators: frozenset[str],
         cached_content: str | None,
         thinking_budget: int | None,
         max_steps: int,
     ) -> AgentResult:
-        all_contents = list(contents)
+        all_contents: list[Message] = list(messages)
         all_tool_calls: list[ToolCall] = []
         steps: list[StepUsage] = []
         trace: list[TraceEvent] = []
@@ -224,7 +220,7 @@ class Agent[ModelT: StrEnum](ABC):
         for step in range(max_steps):
             body = self._build_body(
                 step=step,
-                contents=all_contents,
+                messages=all_contents,
                 system_prompt=system_prompt,
                 tool_declarations=tool_declarations,
                 cached_content=cached_content,
@@ -235,11 +231,11 @@ class Agent[ModelT: StrEnum](ABC):
             steps.append(self._parse_usage(data, elapsed_ms))
 
             parsed = self._parse_step(data)
-            all_contents.append(parsed.model_message)
+            all_contents.append(parsed.message)
             for text in parsed.thoughts:
                 trace.append(TraceEvent(step=step, type="thought", text=text))
 
-            calls = parsed.calls
+            calls = [p for p in parsed.message.parts if isinstance(p, ToolCall)]
             if not calls:
                 # No tool call. With terminators set, nudge up to twice
                 # before giving up.
@@ -257,7 +253,7 @@ class Agent[ModelT: StrEnum](ABC):
                         nudges_sent,
                     )
                     trace.append(TraceEvent(step=step, type="nudge", text=nudge))
-                    all_contents.append(self._nudge_message(nudge))
+                    all_contents.append(Message("user", [Text(nudge)]))
                     continue
                 break
 
@@ -274,25 +270,29 @@ class Agent[ModelT: StrEnum](ABC):
                         or ("accepted" if outcome.accepted else "rejected")
                     )
                     if outcome.accepted and accepted_name is None:
-                        accepted_name = c["name"]
+                        accepted_name = c.name
                 else:
                     result_texts.append(outcome)
 
-            all_tool_calls.extend(
-                ToolCall(name=c["name"], args=c["args"]) for c in calls
-            )
+            all_tool_calls.extend(calls)
             for c in calls:
                 trace.append(
-                    TraceEvent(
-                        step=step, type="tool_call", name=c["name"], args=c["args"]
-                    )
+                    TraceEvent(step=step, type="tool_call", name=c.name, args=c.args)
                 )
             for c, text in zip(calls, result_texts, strict=True):
                 trace.append(
-                    TraceEvent(step=step, type="tool_result", name=c["name"], text=text)
+                    TraceEvent(step=step, type="tool_result", name=c.name, text=text)
                 )
 
-            all_contents.append(self._format_tool_results(calls, result_texts))
+            all_contents.append(
+                Message(
+                    "tool",
+                    [
+                        ToolResult(id=c.id, name=c.name, content=text)
+                        for c, text in zip(calls, result_texts, strict=True)
+                    ],
+                )
+            )
             # Rejections do not break: the hint is already in the transcript, so the
             # model retries on the next step.
             if accepted_name is not None:
@@ -309,12 +309,12 @@ class Agent[ModelT: StrEnum](ABC):
 
     async def run(
         self,
-        contents: list[dict],
+        messages: list[Message],
         *,
         cached_content: str | None = None,
         cache_ttl: int | None = None,
     ) -> AgentResult:
-        """Run a ReAct loop over ``contents``; return the transcript + per-step usage.
+        """Run a ReAct loop over ``messages``; return the transcript + per-step usage.
 
         The agent's tools, system prompt, terminators, reasoning effort, and step
         budget come from the constructor; only the conversation and cache handling
@@ -341,7 +341,7 @@ class Agent[ModelT: StrEnum](ABC):
                     tool_declarations=self._tool_declarations,
                     tool_handlers=self._tool_handlers,
                     terminator_validators=self._terminator_validators,
-                    contents=contents,
+                    messages=messages,
                     terminators=self._terminator_names,
                     cached_content=cached_content,
                     thinking_budget=thinking_budget,

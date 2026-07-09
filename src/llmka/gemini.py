@@ -7,7 +7,8 @@ from typing import Any
 import httpx
 
 from .base import Agent, ParsedStep
-from .types import ReasoningEffort, StepUsage
+from .messages import Message, Text, ToolResult
+from .types import ReasoningEffort, StepUsage, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -85,17 +86,45 @@ class GeminiAgent(Agent[GeminiModel]):
             cost_usd=self._compute_cost(in_tok, cached_tok, out_tok),
         )
 
+    def _to_content(self, msg: Message) -> dict:
+        """Serialize one neutral Message to a Gemini `content` dict."""
+        if msg.raw is not None:
+            # Replay a parsed turn verbatim — preserves thoughtSignature on functionCall
+            # parts, which Gemini requires echoed back when thinking is enabled.
+            return msg.raw
+        if msg.role == "tool":
+            # Gemini folds tool results into a user turn as functionResponse parts.
+            parts = [
+                {
+                    "functionResponse": {
+                        "name": p.name,
+                        "response": {"result": p.content},
+                    }
+                }
+                for p in msg.parts
+                if isinstance(p, ToolResult)
+            ]
+            return {"role": "user", "parts": parts}
+        parts: list[dict] = []
+        for p in msg.parts:
+            if isinstance(p, Text):
+                parts.append({"text": p.text})
+            elif isinstance(p, ToolCall):
+                parts.append({"functionCall": {"name": p.name, "args": p.args}})
+        return {"role": "model" if msg.role == "assistant" else "user", "parts": parts}
+
     def _build_body(
         self,
         *,
         step: int,
-        contents: list[dict],
+        messages: list[Message],
         system_prompt: str,
         tool_declarations: list[dict] | None,
         cached_content: str | None,
         thinking_budget: int | None,
         allowed_tools: frozenset[str] | None,
     ) -> dict[str, Any]:
+        contents = [self._to_content(m) for m in messages]
         if cached_content:
             body: dict[str, Any] = {
                 "cachedContent": cached_content,
@@ -129,28 +158,20 @@ class GeminiAgent(Agent[GeminiModel]):
         return body
 
     def _parse_step(self, data: dict) -> ParsedStep:
-        model_content = data["candidates"][0]["content"]
-        parts = model_content.get("parts", [])
-        thoughts = [p["text"] for p in parts if p.get("thought") and "text" in p]
-        calls = [
-            {
-                "name": p["functionCall"]["name"],
-                "args": p["functionCall"].get("args", {}),
-            }
-            for p in parts
-            if "functionCall" in p
-        ]
-        return ParsedStep(model_message=model_content, thoughts=thoughts, calls=calls)
-
-    def _format_tool_results(self, calls: list[dict], results: list[str]) -> dict:
-        parts = [
-            {"functionResponse": {"name": c["name"], "response": {"result": str(out)}}}
-            for c, out in zip(calls, results, strict=True)
-        ]
-        return {"role": "user", "parts": parts}
-
-    def _nudge_message(self, text: str) -> dict:
-        return {"role": "user", "parts": [{"text": text}]}
+        content = data["candidates"][0]["content"]
+        raw_parts = content.get("parts", [])
+        thoughts = [p["text"] for p in raw_parts if p.get("thought") and "text" in p]
+        parts: list = []
+        for p in raw_parts:
+            if "functionCall" in p:
+                fc = p["functionCall"]
+                parts.append(ToolCall(name=fc["name"], args=fc.get("args", {})))
+            elif "text" in p and not p.get("thought"):
+                parts.append(Text(p["text"]))
+        # Keep the native turn so serialization can replay it (thought signatures).
+        return ParsedStep(
+            message=Message("assistant", parts, raw=content), thoughts=thoughts
+        )
 
     async def create_cache(
         self,
