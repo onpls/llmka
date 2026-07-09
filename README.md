@@ -60,6 +60,7 @@ async def main():
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=15,
         timeout_seconds=90.0,
+        cache_ttl=None,
     )
     result = await agent.run([Message.user("Weather in Prague?")])
     print(result.format_trace())
@@ -122,6 +123,7 @@ agent = create_agent(
     api_key="...", model=GeminiModel.FLASH_3_5, tools=[], terminators=[submit],
     system_prompt="Extract the contact and submit it.",
     reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
+    cache_ttl=None,
 )
 result = await agent.run([Message.user("Jane, jane@acme.io")])
 contact = submit.parse(result)                  # Contact | None, already validated
@@ -148,8 +150,30 @@ agent = create_agent(
     reasoning_effort=ReasoningEffort.LOW,
     max_steps=15,
     timeout_seconds=90.0,
+    cache_ttl=None,
 )
 ```
+
+### Caching
+
+Caching is agent-level, not per call. Pass `cache_ttl=<seconds>` to the constructor and
+the agent caches its fixed prefix (system prompt + tools) once, reuses it across every
+`run()`, and refreshes it near expiry — so the cost only pays off across many calls.
+`cache_ttl=None` disables explicit caching (Gemini's implicit prefix caching still
+applies for free, and is reflected in `cache_rate`/cost).
+
+Because the cache persists across calls, free it explicitly — use the agent as an async
+context manager (or call `await agent.close()`):
+
+```python
+async with create_agent(..., cache_ttl=300) as agent:
+    for q in queries:
+        await agent.run([Message.user(q)])   # all reuse one cache
+# cache deleted on exit
+```
+
+Small prefixes below the provider minimum (4096 tokens for gemini-3.5-flash) can't be
+cached; the agent logs and runs uncached.
 
 ## Adding a provider
 

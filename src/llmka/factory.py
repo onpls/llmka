@@ -31,6 +31,7 @@ def create_agent(
     reasoning_effort: ReasoningEffort | None,
     max_steps: int,
     timeout_seconds: float,
+    cache_ttl: int | None,
 ) -> Agent:
     """Build the agent for ``model``, forwarding the configuration to its constructor.
 
@@ -50,4 +51,5 @@ def create_agent(
         reasoning_effort=reasoning_effort,
         max_steps=max_steps,
         timeout_seconds=timeout_seconds,
+        cache_ttl=cache_ttl,
     )

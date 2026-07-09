@@ -43,6 +43,7 @@ async def main(text: str) -> None:
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=3,
         timeout_seconds=90.0,
+        cache_ttl=None,
     )
     result = await agent.run([Message.user(text)])
 

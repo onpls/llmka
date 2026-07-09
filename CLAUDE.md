@@ -38,7 +38,9 @@ dependency should be justified and, ideally, discussed before being added.
     (usage/cost aggregation + `format_trace`).
   - `base.py` — `Agent` ABC. Holds the shared ReAct loop, which works entirely in
     neutral `Message`s (tool dispatch, nudging, tracing, terminator validation, usage
-    accounting) and defines the abstract hooks a provider must implement.
+    accounting), the agent-lifetime prefix cache (`cache_ttl` → lazy create, reuse
+    across `run()`s, freed by `close()`/`async with`), and defines the abstract hooks a
+    provider must implement. `run()` takes only the messages.
   - `gemini.py` — `GeminiAgent(Agent)`: the reference provider, implementing the hooks
     over the Generative Language REST API plus explicit-cache helpers
     (`create_cache`/`delete_cache`).
