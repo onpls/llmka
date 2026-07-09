@@ -20,7 +20,6 @@ class GeminiModel(StrEnum):
     """Supported Gemini models. StrEnum so members double as the API model string."""
 
     FLASH_3_5 = "gemini-3.5-flash"
-    FLASH_2_5 = "gemini-2.5-flash"
 
 
 class GeminiAgent(Agent[GeminiModel]):
@@ -29,12 +28,10 @@ class GeminiAgent(Agent[GeminiModel]):
     # model -> (input $/M, cached $/M, output $/M)
     _PRICING: dict[GeminiModel, tuple[float, float, float]] = {
         GeminiModel.FLASH_3_5: (1.50, 0.15, 3.50),
-        GeminiModel.FLASH_2_5: (0.30, 0.03, 1.00),
     }
 
     _THINKING_MAX: dict[GeminiModel, int] = {
         GeminiModel.FLASH_3_5: 24576,
-        GeminiModel.FLASH_2_5: 24576,
     }
 
     _BUDGET_MAP: dict[int, int] = {
@@ -66,7 +63,7 @@ class GeminiAgent(Agent[GeminiModel]):
         self, input_tokens: int, cached_tokens: int, output_tokens: int
     ) -> float:
         in_rate, cache_rate, out_rate = self._PRICING.get(
-            self.model, self._PRICING[GeminiModel.FLASH_2_5]
+            self.model, self._PRICING[GeminiModel.FLASH_3_5]
         )
         uncached = max(0, input_tokens - cached_tokens)
         return (
@@ -182,7 +179,7 @@ class GeminiAgent(Agent[GeminiModel]):
     ) -> str:
         """Upload system prompt + tools as CachedContent; return its resource name.
 
-        Minimum size: 4096 tokens for gemini-3.5-flash, 2048 for gemini-2.5-flash.
+        Minimum size: 4096 tokens for gemini-3.5-flash.
         Raises httpx.HTTPStatusError on failure (including content-too-small).
         """
         body: dict[str, Any] = {
