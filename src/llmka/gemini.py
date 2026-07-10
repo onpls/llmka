@@ -206,8 +206,8 @@ class GeminiAgent(Agent):
         system_prompt: str = "",
         tool_declarations: list[dict] | None = None,
         ttl_seconds: int = 300,
-    ) -> str:
-        """Upload system prompt + tools as CachedContent; return its resource name.
+    ) -> tuple[str, int]:
+        """Upload system prompt + tools as CachedContent; return (name, token count).
 
         Minimum size: _CACHE_MIN_TOKENS[self.model] (4096 for Gemini 3.x).
         Raises httpx.HTTPStatusError on failure (including content-too-small).
@@ -225,10 +225,17 @@ class GeminiAgent(Agent):
             resp = await client.post(
                 _CACHE_BASE, params={"key": self.api_key}, json=body
             )
-            resp.raise_for_status()
-            name = resp.json()["name"]
-            logger.info("gemini: created cache %s", name)
-            return name
+            if resp.is_error:
+                raise httpx.HTTPStatusError(
+                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
+                    request=resp.request,
+                    response=resp,
+                )
+            data = resp.json()
+            name = data["name"]
+            tokens = data.get("usageMetadata", {}).get("totalTokenCount", 0)
+            logger.info("gemini: created cache %s (%d tokens)", name, tokens)
+            return name, tokens
 
     async def delete_cache(self, *, name: str) -> None:
         """Delete a CachedContent by resource name."""
@@ -240,25 +247,58 @@ class GeminiAgent(Agent):
             resp.raise_for_status()
             logger.info("gemini: deleted cache %s", name)
 
+    def _cache_min_tokens(self) -> int:
+        return self._CACHE_MIN_TOKENS.get(self.model, 4096)
+
+    async def count_tokens(self, messages: list[Message] | None = None) -> int:
+        """Exact token count for the prefix (system prompt + tools) + optional messages.
+
+        Uses Gemini's free countTokens endpoint. countTokens requires non-empty
+        contents, so with no messages the system prompt is counted as a lone content
+        (≈ the cached prefix plus tools).
+        """
+        contents = [self._to_content(m) for m in (messages or [])]
+        request: dict[str, Any] = {"model": f"models/{self.model_id}"}
+        if self._tool_declarations:
+            request["tools"] = [{"function_declarations": self._tool_declarations}]
+        if contents:
+            request["contents"] = contents
+            if self.system_prompt:
+                request["system_instruction"] = {
+                    "parts": [{"text": self.system_prompt}]
+                }
+        else:
+            request["contents"] = [
+                {"role": "user", "parts": [{"text": self.system_prompt or " "}]}
+            ]
+
+        request_kwargs: dict = {"json": {"generateContentRequest": request}}
+        self._apply_auth(request_kwargs)
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            resp = await client.post(
+                f"{_API_BASE}/{self.model_id}:countTokens", **request_kwargs
+            )
+            if resp.is_error:
+                raise httpx.HTTPStatusError(
+                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
+                    request=resp.request,
+                    response=resp,
+                )
+            return resp.json()["totalTokens"]
+
     async def _create_owned_cache(
         self,
         system_prompt: str,
         tool_declarations: list[dict] | None,
         ttl_seconds: int,
-    ) -> str | None:
-        try:
-            return await self.create_cache(
-                system_prompt=system_prompt,
-                tool_declarations=tool_declarations,
-                ttl_seconds=ttl_seconds,
-            )
-        except httpx.HTTPStatusError as exc:
-            # Too-small content is common and non-fatal — run uncached rather than fail.
-            logger.warning(
-                "gemini: cache creation failed (%s), continuing without cache",
-                exc.response.status_code,
-            )
-            return None
+    ) -> tuple[str, int]:
+        # Let httpx.HTTPStatusError (e.g. too-small prefix) propagate; setup_cache
+        # handles it by reporting the token count and running uncached.
+        return await self.create_cache(
+            system_prompt=system_prompt,
+            tool_declarations=tool_declarations,
+            ttl_seconds=ttl_seconds,
+        )
 
     async def _delete_owned_cache(self, name: str) -> None:
         try:

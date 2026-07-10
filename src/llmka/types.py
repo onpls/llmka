@@ -170,6 +170,24 @@ def terminator(fn: Callable) -> Terminator:
     return Terminator(declaration=declaration, validate=invoke)
 
 
+@dataclass
+class CacheSetup:
+    """Outcome of ``Agent.setup_cache``.
+
+    ``tokens`` is the prefix (system prompt + tools) token count; ``min_tokens`` is the
+    provider's cache minimum. ``name`` is the cache handle if one was created, else None
+    (e.g. the prefix was below the minimum — ``cached`` is then False).
+    """
+
+    tokens: int
+    min_tokens: int
+    name: str | None = None
+
+    @property
+    def cached(self) -> bool:
+        return self.name is not None
+
+
 @dataclass(frozen=True)
 class Pricing:
     """Per-1M-token USD rates for a model.

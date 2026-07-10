@@ -56,8 +56,9 @@ async def main() -> None:
         max_steps=1,
         timeout_seconds=90.0,
     ) as agent:
-        handle = await agent.setup_cache(ttl_seconds=600)  # write once
-        print("cache:", handle or "(prefix too small — running uncached)")
+        setup = await agent.setup_cache(ttl_seconds=600)  # write once
+        print(f"prefix: {setup.tokens} tokens (cache min {setup.min_tokens})")
+        print("cache:", setup.name or "(prefix too small — running uncached)")
 
         for q in QUESTIONS:  # every run reuses the cache
             result = await agent.run([Message.user(q)])

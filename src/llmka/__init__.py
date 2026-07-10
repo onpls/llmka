@@ -7,6 +7,7 @@ from .messages import Message, Text, ToolResult
 from .structured import ModelTerminator, model_terminator
 from .types import (
     AgentResult,
+    CacheSetup,
     Model,
     Pricing,
     ReasoningEffort,
@@ -29,6 +30,7 @@ __all__ = [
     "Model",
     "GeminiAgent",
     "AgentResult",
+    "CacheSetup",
     "Pricing",
     "ReasoningEffort",
     "StepUsage",

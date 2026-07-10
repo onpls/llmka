@@ -167,14 +167,20 @@ references it, so the write cost amortizes across many calls:
 
 ```python
 async with create_agent(...) as agent:
-    await agent.setup_cache(ttl_seconds=600)   # write once
+    setup = await agent.setup_cache(ttl_seconds=600)   # counts the prefix, writes once
+    print(setup.tokens, setup.min_tokens, setup.cached)
     for q in queries:
-        await agent.run([Message.user(q)])     # all reuse the cache
+        await agent.run([Message.user(q)])             # all reuse the cache
 # clear_cache() runs on exit (deletes the cache this agent created)
 ```
 
-- `setup_cache(ttl_seconds=...)` returns the handle, or `None` if the prefix is below the
-  provider minimum (4096 tokens for Gemini 3.x) — the runs then proceed uncached.
+- `setup_cache(ttl_seconds=...)` tries to create the cache; the create response carries
+  the prefix token count, so a successful cache costs no extra call. If the prefix is
+  below the minimum (4096 tokens for Gemini 3.x) the create is rejected, and it falls back
+  to `count_tokens()` to report the count and runs uncached. Either way it returns a
+  `CacheSetup(tokens, min_tokens, name)` (`name is None` ⇒ not cached).
+- `await agent.count_tokens(messages=None)` gives an exact count (Gemini's free
+  `countTokens` endpoint) for the prefix plus any messages.
 - `use_cache(name)` attaches an externally-created handle so **one cache can back many
   agents** (e.g. per-request agents with the same prefix); `clear_cache()` won't delete a
   cache it didn't create.

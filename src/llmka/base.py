@@ -18,6 +18,7 @@ import httpx
 from .messages import Message, Text, ToolResult
 from .types import (
     AgentResult,
+    CacheSetup,
     Model,
     ReasoningEffort,
     StepUsage,
@@ -137,26 +138,61 @@ class Agent(ABC):
         system_prompt: str,
         tool_declarations: list[dict] | None,
         ttl_seconds: int,
-    ) -> str | None:
-        """Create a provider cache of the prefix. Default: unsupported."""
-        raise NotImplementedError(f"{type(self).__name__} does not support cache_ttl")
+    ) -> tuple[str, int]:
+        """Create a provider cache of the prefix; return (handle, cached token count).
+
+        Raises httpx.HTTPStatusError if the prefix is too small (or on other errors);
+        setup_cache handles that. Default: unsupported.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support caching")
 
     async def _delete_owned_cache(self, name: str) -> None:
         """Delete a cache created by _create_owned_cache. Default: no-op."""
         return None
 
-    async def setup_cache(self, *, ttl_seconds: int) -> str | None:
+    async def count_tokens(self, messages: list[Message] | None = None) -> int:
+        """Count tokens for the prefix (system prompt + tools) + optional messages.
+
+        Default: unsupported. Providers implement it (Gemini via its countTokens
+        endpoint); some may only estimate.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot count tokens")
+
+    def _cache_min_tokens(self) -> int:
+        """Provider minimum prompt tokens for caching. Default: 0 (no minimum)."""
+        return 0
+
+    async def setup_cache(self, *, ttl_seconds: int) -> CacheSetup:
         """Create a cache of the prefix (system prompt + tools) and use it for runs.
 
-        Explicit — nothing is cached until you call this. The handle is reused by every
-        run() until cleared. Returns the handle, or None if the prefix is below the
-        provider's minimum size (runs then proceed uncached).
+        Explicit — nothing is cached until you call this. Tries to create the cache; the
+        create response carries the prefix token count, so no extra call is needed on
+        success. If the create is rejected (usually the prefix is below the provider
+        minimum) it falls back to count_tokens() to report the count and runs uncached.
+        Returns a `CacheSetup` either way; a created handle is reused by every run().
         """
-        self._cache_name = await self._create_owned_cache(
-            self.system_prompt, self._tool_declarations, ttl_seconds
-        )
-        self._cache_owned = self._cache_name is not None
-        return self._cache_name
+        min_tokens = self._cache_min_tokens()
+        try:
+            name, tokens = await self._create_owned_cache(
+                self.system_prompt, self._tool_declarations, ttl_seconds
+            )
+        except httpx.HTTPStatusError as exc:
+            # Usually the prefix is too small — count it so the caller sees why.
+            tokens = await self.count_tokens()
+            logger.info(
+                "%s: cache not created (%s); prefix %d tokens < min %d — uncached",
+                type(self).__name__,
+                exc.response.status_code,
+                tokens,
+                min_tokens,
+            )
+            self._cache_name = None
+            self._cache_owned = False
+            return CacheSetup(tokens=tokens, min_tokens=min_tokens, name=None)
+
+        self._cache_name = name
+        self._cache_owned = True
+        return CacheSetup(tokens=tokens, min_tokens=min_tokens, name=name)
 
     def use_cache(self, name: str) -> None:
         """Attach an externally-created cache handle (not deleted by clear_cache)."""
