@@ -19,18 +19,14 @@ pytest = ">=8"
 pytest-asyncio = ">=0.24"
 
 [tool.pytest.ini_options]
-# async tests are plain `async def test_*`; no per-test marker needed.
 asyncio_mode = "auto"
 
 [tool.pyright]
-# src/ layout: let the analyzer resolve `llmka` without an installed package,
-# so go-to-definition works even when the editor hasn't selected the venv.
 extraPaths = ["src"]
 
 [tool.ruff]
 line-length = 88
 src = ["src", "tests", "examples"]
-# target-version is inferred from project.requires-python.
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
