@@ -58,7 +58,7 @@ dependency should be justified and, ideally, discussed before being added.
     `Message.assistant()`), `Text`, `ToolResult`. The loop's currency; each provider
     serializes/parses it to its own wire format.
 - `examples/` — runnable examples (`currency_convert.py`, `extract_contact.py`,
-  `cached_agent.py`, `document_qa.py`)
+  `cached_agent.py`, `document_qa.py`, `implicit_caching.py`)
 - `tests/` — test suite
 
 ## Adding a provider
