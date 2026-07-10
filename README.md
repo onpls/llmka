@@ -161,7 +161,8 @@ await agent.run([Message.user("Summarize section 3.")])
 
 ### Usage & cost
 
-`AgentResult` aggregates per-step usage across the whole run.
+`AgentResult` aggregates per-step **generation** usage across the whole run (cached-read
+input is billed at the cheaper rate, so `cost_usd` already reflects any cache hits).
 
 ```python
 r = await agent.run([Message.user("hi")])
@@ -169,6 +170,21 @@ r.input_tokens, r.output_tokens, r.cached_tokens
 r.cache_rate, r.cost_usd
 print(r.format_trace())     # thoughts, tool calls/results, nudges, per step
 ```
+
+The one-time **cache write + storage** cost is separate — it's on the `CacheSetup` that
+`setup_cache` returns, not on the per-run `AgentResult`:
+
+```python
+setup = await agent.setup_cache(ttl_seconds=600)
+setup.tokens            # prefix size that was cached
+setup.write_cost_usd    # one-time write (0 on Gemini — no write fee)
+setup.storage_cost_usd  # storage for the FULL ttl_seconds, billed up front
+setup.cost_usd          # write + storage
+```
+
+So the total bill for a cached workload is `setup.cost_usd` once, plus each run's
+`r.cost_usd`. When the prefix is below the provider minimum nothing is cached
+(`setup.cached is False`) and all cost fields are `0.0`.
 
 ## Examples
 
