@@ -4,24 +4,25 @@ from .base import Agent, ParsedStep
 from .factory import Provider, create_agent
 from .gemini import GeminiAgent
 from .messages import Message, Text, ToolResult
-from .structured import ModelTerminator, model_terminator
-from .types import (
+from .results import (
     AgentResult,
     CacheExpiredError,
     CacheSetup,
-    Model,
     Pricing,
-    ReasoningEffort,
     StepUsage,
+    ToolCall,
+    TraceEvent,
+)
+from .structured import ModelTerminator, model_terminator
+from .tools import (
     Terminator,
     Tool,
-    ToolCall,
     ToolHandler,
-    TraceEvent,
     Verdict,
     terminator,
     tool,
 )
+from .types import Model, ReasoningEffort
 
 __all__ = [
     "Agent",

@@ -6,16 +6,7 @@ Run:  GEMINI_API_KEY=... python examples/multi_turn.py
 import asyncio
 import os
 
-from llmka import Message, Model, Provider, Text, create_agent
-
-
-def last_text(result) -> str:
-    for msg in reversed(result.contents):
-        if msg.role == "assistant":
-            parts = [p.text for p in msg.parts if isinstance(p, Text)]
-            if parts:
-                return " ".join(parts)
-    return ""
+from llmka import Message, Model, Provider, create_agent
 
 
 async def main() -> None:
@@ -37,7 +28,7 @@ async def main() -> None:
         history.append(Message.user(turn))
         result = await agent.run(history)
         history = result.contents  # carry the full transcript into the next turn
-        print(f"You: {turn}\nBot: {last_text(result)}\n")
+        print(f"You: {turn}\nBot: {result.answer_text}\n")
 
 
 if __name__ == "__main__":

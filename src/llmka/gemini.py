@@ -1,13 +1,13 @@
 """Raw-HTTP Gemini ReAct agent — no LangChain, no LangGraph, only httpx."""
 
 import logging
+from dataclasses import dataclass
 from typing import Any
-
-import httpx
 
 from .base import Agent, ParsedStep
 from .messages import Message, Text, ToolResult
-from .types import Model, Pricing, ReasoningEffort, StepUsage, ToolCall
+from .results import Pricing, StepUsage, ToolCall
+from .types import Model, ReasoningEffort
 
 logger = logging.getLogger(__name__)
 
@@ -15,62 +15,59 @@ _API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _CACHE_BASE = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
 
 
+@dataclass(frozen=True)
+class _ModelSpec:
+    """Everything Gemini needs to know about one capability tier.
+
+    One entry per tier keeps the concrete id, pricing, thinking cap, and cache minimum
+    aligned — they can't drift the way separate parallel dicts could.
+    """
+
+    id: str
+    pricing: Pricing
+    thinking_max: int
+    cache_min_tokens: int = 4096
+
+
+# Pricing is USD per 1M tokens (storage is per 1M tokens per hour), text/<=200k tier;
+# Gemini has no cache-write fee, so cache_write stays 0. On Gemini 3.x, implicit and
+# explicit caching share the 4096-token minimum (Flash-Lite unconfirmed, assumed same).
+_SPECS: dict[Model, _ModelSpec] = {
+    Model.FLAGSHIP: _ModelSpec(
+        "gemini-3.1-pro-preview",
+        Pricing(2.00, 0.20, 12.00, cache_storage_per_hour=4.50),
+        thinking_max=32768,
+    ),
+    Model.WORKHORSE: _ModelSpec(
+        "gemini-3.5-flash",
+        Pricing(1.50, 0.15, 3.50, cache_storage_per_hour=1.00),
+        thinking_max=24576,
+    ),
+    Model.CHEAP: _ModelSpec(
+        "gemini-3.5-flash-lite",
+        Pricing(0.25, 0.025, 1.50, cache_storage_per_hour=1.00),
+        thinking_max=24576,
+    ),
+}
+
+
 class GeminiAgent(Agent):
     """Gemini ReAct agent over the Generative Language REST API."""
 
-    models = {
-        Model.FLAGSHIP: "gemini-3.1-pro-preview",
-        Model.WORKHORSE: "gemini-3.5-flash",
-        Model.CHEAP: "gemini-3.5-flash-lite",
+    # Base resolves self.model_id from this; derived from the single spec table.
+    models = {tier: spec.id for tier, spec in _SPECS.items()}
+
+    _BUDGET_MAP: dict[ReasoningEffort, int] = {
+        ReasoningEffort.NONE: 0,
+        ReasoningEffort.LOW: 2048,
+        ReasoningEffort.MEDIUM: 8192,
+        ReasoningEffort.HIGH: 16384,
+        ReasoningEffort.MAX: 24576,
     }
 
-    # USD per 1M tokens (storage is per 1M tokens per hour); Gemini has no cache-write
-    # fee, so cache_write stays 0. Rates are the text/<=200k-token tier.
-    _PRICING: dict[Model, Pricing] = {
-        Model.FLAGSHIP: Pricing(
-            input=2.00,
-            cached_input=0.20,
-            output=12.00,
-            cache_write=0.0,
-            cache_storage_per_hour=4.50,
-        ),
-        Model.WORKHORSE: Pricing(
-            input=1.50,
-            cached_input=0.15,
-            output=3.50,
-            cache_write=0.0,
-            cache_storage_per_hour=1.00,
-        ),
-        Model.CHEAP: Pricing(
-            input=0.25,
-            cached_input=0.025,
-            output=1.50,
-            cache_write=0.0,
-            cache_storage_per_hour=1.00,
-        ),
-    }
-
-    _THINKING_MAX: dict[Model, int] = {
-        Model.FLAGSHIP: 32768,
-        Model.WORKHORSE: 24576,
-        Model.CHEAP: 24576,
-    }
-
-    # Minimum prompt tokens for caching to apply. On Gemini 3.x, implicit and explicit
-    # caching share this same minimum.
-    _CACHE_MIN_TOKENS: dict[Model, int] = {
-        Model.FLAGSHIP: 4096,
-        Model.WORKHORSE: 4096,
-        Model.CHEAP: 4096,  # Flash-Lite unconfirmed; assumed the 3.x-family minimum
-    }
-
-    _BUDGET_MAP: dict[int, int] = {
-        0: 0,
-        1: 2048,
-        2: 8192,
-        3: 16384,
-        4: 24576,
-    }
+    @property
+    def _spec(self) -> _ModelSpec:
+        return _SPECS.get(self.model, _SPECS[Model.WORKHORSE])
 
     def _endpoint(self) -> str:
         return f"{_API_BASE}/{self.model_id}:generateContent"
@@ -81,24 +78,7 @@ class GeminiAgent(Agent):
     def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
         if effort is None:
             return None
-        max_budget = self._THINKING_MAX.get(self.model)
-        if max_budget is None:
-            logger.warning(
-                "gemini: reasoning_effort ignored for unknown model %r", self.model
-            )
-            return None
-        return min(self._BUDGET_MAP[effort], max_budget)
-
-    def _compute_cost(
-        self, input_tokens: int, cached_tokens: int, output_tokens: int
-    ) -> float:
-        p = self._PRICING.get(self.model, self._PRICING[Model.WORKHORSE])
-        uncached = max(0, input_tokens - cached_tokens)
-        return (
-            uncached * p.input
-            + cached_tokens * p.cached_input
-            + output_tokens * p.output
-        ) / 1_000_000
+        return min(self._BUDGET_MAP[effort], self._spec.thinking_max)
 
     def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
         u = data.get("usageMetadata", {})
@@ -110,7 +90,7 @@ class GeminiAgent(Agent):
             output_tokens=out_tok,
             cached_tokens=cached_tok,
             elapsed_ms=elapsed_ms,
-            cost_usd=self._compute_cost(in_tok, cached_tok, out_tok),
+            cost_usd=self._spec.pricing.usage_cost(in_tok, cached_tok, out_tok),
         )
 
     def _to_content(self, msg: Message) -> dict:
@@ -210,7 +190,7 @@ class GeminiAgent(Agent):
     ) -> tuple[str, int]:
         """Cache the system prompt + tools (+ contents); return (name, token count).
 
-        Minimum size: _CACHE_MIN_TOKENS[self.model] (4096 for Gemini 3.x).
+        Minimum size: self._spec.cache_min_tokens (4096 for Gemini 3.x).
         Raises httpx.HTTPStatusError on failure (including content-too-small).
         """
         body: dict[str, Any] = {
@@ -224,37 +204,25 @@ class GeminiAgent(Agent):
         if contents:
             body["contents"] = contents
 
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            resp = await client.post(
-                _CACHE_BASE, params={"key": self.api_key}, json=body
-            )
-            if resp.is_error:
-                raise httpx.HTTPStatusError(
-                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
-                    request=resp.request,
-                    response=resp,
-                )
-            data = resp.json()
-            name = data["name"]
-            tokens = data.get("usageMetadata", {}).get("totalTokenCount", 0)
-            logger.info("gemini: created cache %s (%d tokens)", name, tokens)
-            return name, tokens
+        resp = await self._request("POST", _CACHE_BASE, json=body)
+        data = resp.json()
+        name = data["name"]
+        tokens = data.get("usageMetadata", {}).get("totalTokenCount", 0)
+        logger.info("gemini: created cache %s (%d tokens)", name, tokens)
+        return name, tokens
 
     async def delete_cache(self, *, name: str) -> None:
         """Delete a CachedContent by resource name."""
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            resp = await client.delete(
-                f"https://generativelanguage.googleapis.com/v1beta/{name}",
-                params={"key": self.api_key},
-            )
-            resp.raise_for_status()
-            logger.info("gemini: deleted cache %s", name)
+        await self._request(
+            "DELETE", f"https://generativelanguage.googleapis.com/v1beta/{name}"
+        )
+        logger.info("gemini: deleted cache %s", name)
 
     def _cache_min_tokens(self) -> int:
-        return self._CACHE_MIN_TOKENS.get(self.model, 4096)
+        return self._spec.cache_min_tokens
 
     def _pricing(self) -> Pricing:
-        return self._PRICING.get(self.model, self._PRICING[Model.WORKHORSE])
+        return self._spec.pricing
 
     async def count_tokens(self, messages: list[Message] | None = None) -> int:
         """Exact token count for the prefix (system prompt + tools) + optional messages.
@@ -278,19 +246,12 @@ class GeminiAgent(Agent):
                 {"role": "user", "parts": [{"text": self.system_prompt or " "}]}
             ]
 
-        request_kwargs: dict = {"json": {"generateContentRequest": request}}
-        self._apply_auth(request_kwargs)
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            resp = await client.post(
-                f"{_API_BASE}/{self.model_id}:countTokens", **request_kwargs
-            )
-            if resp.is_error:
-                raise httpx.HTTPStatusError(
-                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
-                    request=resp.request,
-                    response=resp,
-                )
-            return resp.json()["totalTokens"]
+        resp = await self._request(
+            "POST",
+            f"{_API_BASE}/{self.model_id}:countTokens",
+            json={"generateContentRequest": request},
+        )
+        return resp.json()["totalTokens"]
 
     async def _create_owned_cache(
         self,

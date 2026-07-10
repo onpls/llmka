@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ValidationError
 
-from .types import AgentResult, Terminator, Verdict, _annotation_to_schema
+from .results import AgentResult
+from .tools import Terminator, Verdict, _annotation_to_schema
 
 
 def _params_schema(model: type[BaseModel]) -> dict:

@@ -11,7 +11,8 @@ from enum import StrEnum
 from .base import Agent
 from .gemini import GeminiAgent
 from .messages import Message
-from .types import Model, ReasoningEffort, Terminator, Tool
+from .tools import Terminator, Tool
+from .types import Model, ReasoningEffort
 
 
 class Provider(StrEnum):

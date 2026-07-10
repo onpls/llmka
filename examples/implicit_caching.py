@@ -10,7 +10,7 @@ Run:  GEMINI_API_KEY=... python examples/implicit_caching.py
 import asyncio
 import os
 
-from llmka import AgentResult, Message, Model, Provider, Text, create_agent
+from llmka import Message, Model, Provider, create_agent
 
 # A short policy repeated to clear the 4096-token cache minimum for the demo.
 DOCUMENT = (
@@ -35,16 +35,6 @@ QUESTIONS = [
 ]
 
 
-def answer_text(result: AgentResult) -> str:
-    """The latest assistant text from the transcript."""
-    for msg in reversed(result.contents):
-        if msg.role == "assistant":
-            texts = [p.text for p in msg.parts if isinstance(p, Text)]
-            if texts:
-                return " ".join(texts)
-    return "(no text answer)"
-
-
 async def main() -> None:
     agent = create_agent(
         provider=Provider.GEMINI,
@@ -64,7 +54,7 @@ async def main() -> None:
     for q in QUESTIONS:  # first call is cold; later calls should hit the implicit cache
         result = await agent.run([Message.user(q)])
         print(f"Q: {q}")
-        print(f"A: {answer_text(result)}")
+        print(f"A: {result.answer_text}")
         print(
             f"   cached {result.cached_tokens}/{result.input_tokens} tokens "
             f"({result.cache_rate:.0%})  cost: ${result.cost_usd:.5f}\n"

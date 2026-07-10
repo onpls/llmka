@@ -16,22 +16,23 @@ from typing import Any
 import httpx
 
 from .messages import Message, Text, ToolResult
-from .types import (
+from .results import (
     AgentResult,
     CacheExpiredError,
     CacheSetup,
-    Model,
     Pricing,
-    ReasoningEffort,
     StepUsage,
+    ToolCall,
+    TraceEvent,
+)
+from .tools import (
     Terminator,
     TerminatorHandler,
     Tool,
-    ToolCall,
     ToolHandler,
-    TraceEvent,
     Verdict,
 )
+from .types import Model, ReasoningEffort
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,20 @@ class ParsedStep:
 
     message: Message
     thoughts: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _StepOutcome:
+    """Result of dispatching one step's tool calls.
+
+    ``tool_message`` is the tool turn to append; ``accepted_name`` is the terminator
+    that accepted the submission (ends the loop) or None.
+    """
+
+    tool_message: Message
+    tool_calls: list[ToolCall]
+    trace_events: list[TraceEvent]
+    accepted_name: str | None
 
 
 class Agent(ABC):
@@ -213,11 +228,8 @@ class Agent(ABC):
         self._cache_expiry = time.monotonic() + ttl_seconds
 
         pricing = self._pricing()
-        write_cost = pricing.cache_write * tokens / 1_000_000 if pricing else 0.0
-        storage_cost = (
-            pricing.cache_storage_per_hour * tokens / 1_000_000 * ttl_seconds / 3600
-            if pricing
-            else 0.0
+        write_cost, storage_cost = (
+            pricing.cache_setup_cost(tokens, ttl_seconds) if pricing else (0.0, 0.0)
         )
         logger.info(
             "%s: cache created — %d tokens, %ds TTL; est. cost $%.5f "
@@ -246,25 +258,47 @@ class Agent(ABC):
         self._cache_name = name
         self._cache_expiry = None
 
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        json: dict | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> httpx.Response:
+        """Send one authed HTTP request, retrying 5xx and surfacing the error body.
+
+        Pass ``client`` to reuse an open connection (the ReAct loop does this across
+        steps); otherwise a short-lived client is opened and closed for this call.
+        """
+        kwargs: dict = {} if json is None else {"json": json}
+        self._apply_auth(kwargs)
+        owns = client is None
+        client = client or httpx.AsyncClient(timeout=self.timeout_seconds)
+        try:
+            resp = await client.request(method, url, **kwargs)
+            for retry in range(1, 3):  # up to two retries on server-side failures
+                if resp.status_code < 500:
+                    break
+                await asyncio.sleep(2 ** (retry - 1))  # backoff 1s then 2s
+                resp = await client.request(method, url, **kwargs)
+            if resp.is_error:
+                # Surface the provider's error body — a bare status hides the reason.
+                raise httpx.HTTPStatusError(
+                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
+                    request=resp.request,
+                    response=resp,
+                )
+            return resp
+        finally:
+            if owns:
+                await client.aclose()
+
     async def _generate(
         self, client: httpx.AsyncClient, body: dict
     ) -> tuple[dict, float]:
-        request_kwargs: dict = {"json": body}
-        self._apply_auth(request_kwargs)
-        url = self._endpoint()
         t0 = time.monotonic()
-        for attempt in range(3):
-            resp = await client.post(url, **request_kwargs)
-            if resp.status_code < 500:  # retry only server-side failures
-                break
-            await asyncio.sleep(2**attempt)
-        if resp.is_error:
-            # Surface the provider's error body — a bare status hides the reason.
-            raise httpx.HTTPStatusError(
-                f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
-                request=resp.request,
-                response=resp,
-            )
+        resp = await self._request("POST", self._endpoint(), json=body, client=client)
         return resp.json(), (time.monotonic() - t0) * 1000
 
     async def _call_tool(
@@ -308,6 +342,61 @@ class Agent(ABC):
 
         return list(await asyncio.gather(*[one(c) for c in calls]))
 
+    @staticmethod
+    def _nudge_text(terminators: frozenset[str]) -> str:
+        return (
+            f"You must call one of: {', '.join(sorted(terminators))}. "
+            "Do not return a bare text response."
+        )
+
+    async def _process_calls(
+        self,
+        *,
+        step: int,
+        calls: list[ToolCall],
+        tool_handlers: dict[str, ToolHandler],
+        terminator_validators: dict[str, TerminatorHandler],
+    ) -> _StepOutcome:
+        """Dispatch a step's calls into a tool turn + trace, flagging any acceptance.
+
+        A terminator yields a Verdict; its feedback becomes the transcript result and,
+        when accepted, names the loop's end. Regular tools yield their str result.
+        Rejections do not end the loop — the hint is in the transcript for next step.
+        """
+        outcomes = await self._dispatch(calls, tool_handlers, terminator_validators)
+        result_texts: list[str] = []
+        accepted_name: str | None = None
+        for c, outcome in zip(calls, outcomes, strict=True):
+            if isinstance(outcome, Verdict):
+                result_texts.append(
+                    outcome.feedback or ("accepted" if outcome.accepted else "rejected")
+                )
+                if outcome.accepted and accepted_name is None:
+                    accepted_name = c.name
+            else:
+                result_texts.append(outcome)
+
+        trace_events = [
+            TraceEvent(step=step, type="tool_call", name=c.name, args=c.args)
+            for c in calls
+        ] + [
+            TraceEvent(step=step, type="tool_result", name=c.name, text=text)
+            for c, text in zip(calls, result_texts, strict=True)
+        ]
+        tool_message = Message(
+            "tool",
+            [
+                ToolResult(id=c.id, name=c.name, content=text)
+                for c, text in zip(calls, result_texts, strict=True)
+            ],
+        )
+        return _StepOutcome(
+            tool_message=tool_message,
+            tool_calls=list(calls),
+            trace_events=trace_events,
+            accepted_name=accepted_name,
+        )
+
     async def _react_loop(
         self,
         *,
@@ -350,15 +439,11 @@ class Agent(ABC):
 
             calls = [p for p in parsed.message.parts if isinstance(p, ToolCall)]
             if not calls:
-                # No tool call. With terminators set, nudge up to twice
-                # before giving up.
+                # No tool call. With terminators set, nudge up to twice then give up.
                 if terminators and nudges_sent < 2:
                     nudges_sent += 1
                     nudge_active = True
-                    nudge = (
-                        f"You must call one of: {', '.join(sorted(terminators))}. "
-                        "Do not return a bare text response."
-                    )
+                    nudge = self._nudge_text(terminators)
                     logger.warning(
                         "%s: no tool call on step %d, nudge %d/2",
                         type(self).__name__,
@@ -371,45 +456,17 @@ class Agent(ABC):
                 break
 
             nudge_active = False
-            outcomes = await self._dispatch(calls, tool_handlers, terminator_validators)
-            # A terminator yields a Verdict; its feedback becomes the transcript result
-            # and, when accepted, ends the loop. Regular tools yield their str result.
-            result_texts: list[str] = []
-            accepted_name: str | None = None
-            for c, outcome in zip(calls, outcomes, strict=True):
-                if isinstance(outcome, Verdict):
-                    result_texts.append(
-                        outcome.feedback
-                        or ("accepted" if outcome.accepted else "rejected")
-                    )
-                    if outcome.accepted and accepted_name is None:
-                        accepted_name = c.name
-                else:
-                    result_texts.append(outcome)
-
-            all_tool_calls.extend(calls)
-            for c in calls:
-                trace.append(
-                    TraceEvent(step=step, type="tool_call", name=c.name, args=c.args)
-                )
-            for c, text in zip(calls, result_texts, strict=True):
-                trace.append(
-                    TraceEvent(step=step, type="tool_result", name=c.name, text=text)
-                )
-
-            all_contents.append(
-                Message(
-                    "tool",
-                    [
-                        ToolResult(id=c.id, name=c.name, content=text)
-                        for c, text in zip(calls, result_texts, strict=True)
-                    ],
-                )
+            outcome = await self._process_calls(
+                step=step,
+                calls=calls,
+                tool_handlers=tool_handlers,
+                terminator_validators=terminator_validators,
             )
-            # Rejections do not break: the hint is already in the transcript, so the
-            # model retries on the next step.
-            if accepted_name is not None:
-                terminator_hit = accepted_name
+            all_tool_calls.extend(outcome.tool_calls)
+            trace.extend(outcome.trace_events)
+            all_contents.append(outcome.tool_message)
+            if outcome.accepted_name is not None:
+                terminator_hit = outcome.accepted_name
                 break
 
         return AgentResult(

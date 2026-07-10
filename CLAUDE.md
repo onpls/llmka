@@ -31,12 +31,16 @@ dependency should be justified and, ideally, discussed before being added.
 ## Layout
 
 - `src/llmka/` — package source
-  - `types.py` — provider-agnostic types: `Model` (capability tier: FLAGSHIP /
-    WORKHORSE / CHEAP), `Pricing`, `Tool`/`tool()` (typed-async-function → JSON-schema
-    declaration), `Terminator`/`terminator()` + `Verdict` (validating terminators —
-    accepted ends the loop, rejected feeds the feedback back as a hint),
-    `ReasoningEffort`, `StepUsage`, `ToolCall`, `TraceEvent`, `AgentResult`
-    (usage/cost aggregation + `format_trace`).
+  - `types.py` — the provider-neutral enums: `Model` (capability tier: FLAGSHIP /
+    WORKHORSE / CHEAP) and `ReasoningEffort`.
+  - `tools.py` — `Tool`/`tool()` (typed-async-function → JSON-schema declaration),
+    `Terminator`/`terminator()` + `Verdict` (validating terminators — accepted ends the
+    loop, rejected feeds the feedback back as a hint), and the shared schema builder
+    (`_annotation_to_schema`, `_declaration_and_invoker`).
+  - `results.py` — run outputs and accounting: `Pricing` (rates + `usage_cost` /
+    `cache_setup_cost`), `StepUsage`, `ToolCall`, `TraceEvent`, `AgentResult`
+    (usage/cost aggregation + `answer_text` + `format_trace`), `CacheSetup`,
+    `CacheExpiredError`.
   - `base.py` — `Agent` ABC. Holds the shared ReAct loop, which works entirely in
     neutral `Message`s (tool dispatch, nudging, tracing, terminator validation, usage
     accounting), and defines the abstract hooks a provider must implement. `run()` takes
