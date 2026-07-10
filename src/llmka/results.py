@@ -19,12 +19,19 @@ class CacheSetup:
     """What ``Agent.setup_cache`` returns.
 
     ``tokens`` is the prefix (system prompt + tools) token count; ``min_tokens`` is the
-    provider's cache minimum. ``name`` is the cache handle if one was created, else None
-    (for example the prefix was too small — then ``cached`` is False).
+    provider's cache minimum. ``name`` is the cache handle if one was created, else it
+    is None.
+
+    Providers cache in two shapes. Gemini creates a named remote cache (``name`` set)
+    and bills storage for the whole TTL up front. OpenAI has no handle: caching is a
+    per-run prefix breakpoint (``name`` stays None, ``active`` True) and writes bill per
+    run, so there is no up-front cost. ``cached`` is True in either case; it is False
+    only when nothing was cached (usually the prefix was below ``min_tokens``).
 
     For a created cache, ``write_cost_usd`` is the one-time write (0 on Gemini) and
     ``storage_cost_usd`` is storage for the whole ``ttl_seconds``, charged whether or
-    not the cache is read. ``cost_usd`` is their sum. All zero when nothing was cached.
+    not the cache is read. ``cost_usd`` is their sum. All zero when nothing was cached,
+    and zero for OpenAI (whose write cost lands on each run's ``AgentResult`` instead).
     """
 
     tokens: int
@@ -33,10 +40,12 @@ class CacheSetup:
     ttl_seconds: int = 0
     write_cost_usd: float = 0.0
     storage_cost_usd: float = 0.0
+    # True when caching is on without a handle (OpenAI's per-run explicit breakpoint).
+    active: bool = False
 
     @property
     def cached(self) -> bool:
-        return self.name is not None
+        return self.name is not None or self.active
 
     @property
     def cost_usd(self) -> float:
@@ -59,13 +68,24 @@ class Pricing:
     cache_storage_per_hour: float = 0.0
 
     def usage_cost(
-        self, input_tokens: int, cached_tokens: int, output_tokens: int
+        self,
+        input_tokens: int,
+        cached_tokens: int,
+        output_tokens: int,
+        cache_write_tokens: int = 0,
     ) -> float:
-        """USD for one step: uncached input + cached-read input + output."""
-        uncached = max(0, input_tokens - cached_tokens)
+        """USD for one step: uncached + cached-read + cache-write input, plus output.
+
+        ``cache_write_tokens`` are input tokens written to the cache this step (a subset
+        of ``input_tokens``, disjoint from ``cached_tokens``). They are billed at
+        ``cache_write`` instead of the plain input rate — e.g. OpenAI charges 1.25x for
+        them. Providers with no per-step write fee (Gemini) leave this 0.
+        """
+        uncached = max(0, input_tokens - cached_tokens - cache_write_tokens)
         return (
             uncached * self.input
             + cached_tokens * self.cached_input
+            + cache_write_tokens * self.cache_write
             + output_tokens * self.output
         ) / 1_000_000
 

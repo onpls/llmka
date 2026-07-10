@@ -11,6 +11,13 @@ def test_usage_cost():
     assert p.usage_cost(1000, 200, 100) == pytest.approx(0.00158)
 
 
+def test_usage_cost_bills_cache_writes_at_the_write_rate():
+    p = Pricing(input=2.5, cached_input=0.25, output=15.0, cache_write=3.125)
+    # 1000 input = 200 cached + 300 written + 500 plain; writes bill at 3.125, not 2.5.
+    # (500*2.5 + 200*0.25 + 300*3.125 + 100*15.0) / 1e6
+    assert p.usage_cost(1000, 200, 100, 300) == pytest.approx(0.0037375)
+
+
 def test_cache_setup_cost_bills_full_ttl():
     p = Pricing(input=1.0, cached_input=0.1, output=2.0, cache_storage_per_hour=1.0)
     write, storage = p.cache_setup_cost(10_000, 3600)

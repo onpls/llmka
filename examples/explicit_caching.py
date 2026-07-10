@@ -1,9 +1,11 @@
 """Document Q&A over a cached prefix.
 
-The document is the agent's `prefix_messages`; `setup_cache` bakes it (+ system prompt)
-into the cache once, so each question reuses it instead of re-sending the document.
-Explicit caching is a Gemini feature; on a provider without it (e.g. OpenAI, which
-caches implicitly) `setup_cache` is a no-op that returns an uncached setup.
+The document is the agent's `prefix_messages`; `setup_cache` makes it (+ system prompt)
+the deliberate cache unit, so each question reuses it instead of paying full input.
+The two providers cache differently: Gemini creates a named remote cache billed for the
+whole TTL up front, while OpenAI has no handle — it marks the prefix with a per-request
+cache breakpoint and bills the write on the first run instead. Either way `setup.cached`
+is True and later runs read the prefix more cheaply.
 
 Run:  GEMINI_API_KEY=... python examples/explicit_caching.py
       OPENAI_API_KEY=... python examples/explicit_caching.py -p openai
@@ -16,7 +18,7 @@ from llmka import Message, Model, create_agent
 
 # A short policy repeated to clear the 4096-token cache minimum for the demo.
 DOCUMENT = (
-    "ACME STORE POLICY., Returns: accepted within 30 days with a receipt; refunds go "
+    "ACME STORE POLICY.x Returns: accepted within 30 days with a receipt; refunds go "
     "to the original payment method within 5 business days. Shipping: US, EU, and UK; "
     "standard 3-5 business days; express 1-2 days for an extra $15. Accounts: reset "
     "your password from the account page via 'Forgot password'. Warranty: electronics "
@@ -55,11 +57,13 @@ async def main() -> None:
     # without explicit caching (e.g. OpenAI) returns an uncached setup and runs inline.
     setup = await agent.setup_cache(ttl_seconds=600)
     print(f"cached prefix: {setup.tokens} tokens (min {setup.min_tokens})")
-    if setup.cached:
-        print(f"  {setup.name}")
+    if setup.cached and setup.name:
+        print(f"  handle {setup.name}")
         print(f"  est. cost ${setup.cost_usd:.5f} for the {setup.ttl_seconds}s TTL")
+    elif setup.cached:
+        print("  explicit prefix breakpoint (cache write billed on the first run)")
     else:
-        print("  (no explicit cache; prefix inline, implicit caching still applies)")
+        print("  (prefix below the cache minimum; sent inline)")
 
     for q in QUESTIONS:  # each question reuses the cached document
         result = await agent.run([Message.user(q)])

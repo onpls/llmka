@@ -113,10 +113,10 @@ Gemini: FLAGSHIP → `gemini-3.1-pro-preview`, WORKHORSE → `gemini-3.5-flash`,
 thinking budget.
 
 OpenAI (`Provider.OPENAI`): FLAGSHIP → `gpt-5.6-sol`, WORKHORSE → `gpt-5.6-terra`, CHEAP →
-`gpt-5.6-luna`. It uses the Responses API (so reasoning survives tool turns) and relies on
-OpenAI's implicit prompt caching — there's no `setup_cache` step, and cache hits still show
-up in `result.cached_tokens` / `cache_rate`. Here `reasoning_effort` maps to the effort
-level (`minimal … high`).
+`gpt-5.6-luna`. It uses the Responses API (so reasoning survives tool turns). Prompt
+caching is implicit by default (hits show in `result.cached_tokens` / `cache_rate`), and
+`setup_cache` opts into *explicit* caching — see below. Here `reasoning_effort` maps to
+the effort level (`minimal … high`).
 
 ### Provider fallback
 
@@ -177,22 +177,30 @@ r2 = await agent.run(history)     # remembers "Sam"
 
 ### Caching
 
-Caching is explicit — `run()` never writes a cache on its own. `setup_cache` caches the
-fixed prefix (system prompt + tools + `prefix_messages`) once, and every `run()` reuses it.
+`setup_cache` makes the fixed prefix (system prompt + tools + `prefix_messages`) the
+deliberate cache unit, and every `run()` reuses it. `run()` never caches on its own.
 
 ```python
 setup = await agent.setup_cache(ttl_seconds=600)
-print(setup.tokens, setup.cached, setup.cost_usd)   # cost = write + full-TTL storage
+print(setup.tokens, setup.cached, setup.cost_usd)
 for q in questions:
-    await agent.run([Message.user(q)])              # all reuse the cache
+    await agent.run([Message.user(q)])              # all reuse the cached prefix
 ```
 
-- Below the provider minimum (4096 tokens on Gemini 3.x) the create is rejected and the
-  run isn't cached (`setup.cached is False`).
-- Gemini charges storage for the **full TTL** (deleting early doesn't save), so the cache
-  just expires on its own; `run()` raises `CacheExpiredError` once it has.
-- Even without an explicit cache, Gemini's **implicit** prefix caching still applies for
-  free — see `result.cache_rate`.
+The two providers cache in different shapes, but `setup_cache` is uniform — call it on
+either and check `setup.cached`:
+
+- **Gemini** creates a named remote cache (`setup.name`) and bills storage for the **full
+  TTL** up front (deleting early doesn't save), so `setup.cost_usd` = write + storage. The
+  cache expires on its own; `run()` raises `CacheExpiredError` once it has. Minimum prefix
+  is 4096 tokens on Gemini 3.x — below it nothing is cached (`setup.cached is False`).
+- **OpenAI** has no cache handle: `setup_cache` marks the prefix with a per-request
+  breakpoint (`setup.name is None`, `setup.cached is True`), so there's no up-front cost —
+  the 1.25× cache write lands on the **first run's** `result.cost_usd` and later runs read
+  the prefix cheaply. Minimum prefix is 1024 tokens, and the prefix needs a user turn to
+  anchor the breakpoint; otherwise it stays implicit.
+- Even without `setup_cache`, both providers apply **implicit** prefix caching — see
+  `result.cache_rate`.
 - `await agent.count_tokens(messages)` gives an exact token count.
 
 ### Fixed prefix (`prefix_messages`)
