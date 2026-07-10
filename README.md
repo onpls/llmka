@@ -7,7 +7,7 @@ LangChain, no LangGraph — just raw HTTP (`httpx`) and `pydantic`, and you own 
 - Provider-neutral **model tiers** and one neutral **message** format.
 - Two providers — **Gemini** and **OpenAI** — with failover between them built in.
 
-Requires Python >= 3.14.
+Requires Python >= 3.12.
 
 ```bash
 pip install llmka
