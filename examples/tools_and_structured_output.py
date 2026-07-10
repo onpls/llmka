@@ -1,6 +1,6 @@
 """Tools + structured output: call a tool, then submit a validated Pydantic result.
 
-Run:  GEMINI_API_KEY=... python examples/weather_report.py
+Run:  GEMINI_API_KEY=... python examples/tools_and_structured_output.py
 """
 
 import asyncio

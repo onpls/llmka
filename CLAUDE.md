@@ -57,8 +57,9 @@ dependency should be justified and, ideally, discussed before being added.
   - `messages.py` — the neutral message IR: `Message` (with `Message.user()` /
     `Message.assistant()`), `Text`, `ToolResult`. The loop's currency; each provider
     serializes/parses it to its own wire format.
-- `examples/` — runnable examples (`chat.py`, `currency_convert.py`,
-  `extract_contact.py`, `weather_report.py`, `document_qa.py`, `implicit_caching.py`)
+- `examples/` — feature-named runnable examples (`multi_turn.py`, `tools.py`,
+  `structured_output.py`, `tools_and_structured_output.py`, `explicit_caching.py`,
+  `implicit_caching.py`)
 - `tests/` — test suite
 
 ## Adding a provider

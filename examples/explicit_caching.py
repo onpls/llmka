@@ -3,7 +3,7 @@
 The document is the agent's `prefix_messages`; `setup_cache` bakes it (+ system prompt)
 into the cache once, so each question reuses it instead of re-sending the document.
 
-Run:  GEMINI_API_KEY=... python examples/document_qa.py
+Run:  GEMINI_API_KEY=... python examples/explicit_caching.py
 """
 
 import asyncio

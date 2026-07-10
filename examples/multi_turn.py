@@ -1,6 +1,6 @@
 """Multi-turn chat — no tools, the conversation is carried across runs.
 
-Run:  GEMINI_API_KEY=... python examples/chat.py
+Run:  GEMINI_API_KEY=... python examples/multi_turn.py
 """
 
 import asyncio

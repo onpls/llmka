@@ -174,11 +174,11 @@ print(r.format_trace())     # thoughts, tool calls/results, nudges, per step
 
 Run with `GEMINI_API_KEY=... python examples/<name>.py`:
 
-- `chat.py` — multi-turn conversation, no tools.
-- `currency_convert.py` — tools + a validated terminator.
-- `extract_contact.py` — structured output from a Pydantic model.
-- `weather_report.py` — tools + structured output together.
-- `document_qa.py` — cache a document prefix, answer questions that reuse it.
+- `multi_turn.py` — multi-turn conversation, no tools.
+- `tools.py` — a multi-tool ReAct agent with a validated terminator.
+- `structured_output.py` — structured output from a Pydantic model.
+- `tools_and_structured_output.py` — tools + structured output together.
+- `explicit_caching.py` — cache a document prefix, answer questions that reuse it.
 - `implicit_caching.py` — automatic prefix caching (no `setup_cache`).
 
 ## Adding a provider

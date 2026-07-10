@@ -1,6 +1,6 @@
 """Two-tool agent: look up an FX rate, then convert with a calculator.
 
-Run:  GEMINI_API_KEY=... python examples/currency_convert.py "Convert 100 USD to EUR"
+Run:  GEMINI_API_KEY=... python examples/tools.py "Convert 100 USD to EUR"
 """
 
 import ast
