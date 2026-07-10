@@ -35,7 +35,11 @@ def txt(text: str) -> dict:
 
 
 class ScriptedGemini(GeminiAgent):
-    """GeminiAgent whose ``_generate`` pops from a queue of canned responses."""
+    """GeminiAgent whose ``_generate`` pops from a queue of canned responses.
+
+    A queued item that is an ``Exception`` is raised instead of returned, so a script
+    can model the API failing on a given step.
+    """
 
     def __init__(self, *, responses, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -44,7 +48,10 @@ class ScriptedGemini(GeminiAgent):
 
     async def _generate(self, client, body):
         self.sent_bodies.append(body)
-        return self._responses.pop(0), 1.0
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item, 1.0
 
 
 def make_agent(
@@ -102,7 +109,11 @@ def oai_msg(text: str) -> dict:
 
 
 class ScriptedOpenAI(OpenAIAgent):
-    """OpenAIAgent whose ``_generate`` pops from a queue of canned responses."""
+    """OpenAIAgent whose ``_generate`` pops from a queue of canned responses.
+
+    A queued item that is an ``Exception`` is raised instead of returned, so a script
+    can model the API failing on a given step.
+    """
 
     def __init__(self, *, responses, **kwargs) -> None:
         super().__init__(**kwargs)
@@ -111,7 +122,10 @@ class ScriptedOpenAI(OpenAIAgent):
 
     async def _generate(self, client, body):
         self.sent_bodies.append(body)
-        return self._responses.pop(0), 1.0
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item, 1.0
 
 
 def make_openai_agent(

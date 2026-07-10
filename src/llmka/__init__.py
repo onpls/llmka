@@ -1,7 +1,8 @@
 """llmka — a lightweight, framework-independent toolkit for LLM clients and agents."""
 
 from .base import Agent, ParsedStep
-from .factory import Provider, create_agent
+from .factory import Provider, create_agent, create_agent_with_fallback
+from .fallback import FailoverHook, FallbackAgent
 from .gemini import GeminiAgent
 from .messages import Message, Text, ToolResult
 from .openai import OpenAIAgent
@@ -29,6 +30,9 @@ __all__ = [
     "Agent",
     "ParsedStep",
     "create_agent",
+    "create_agent_with_fallback",
+    "FallbackAgent",
+    "FailoverHook",
     "Provider",
     "Model",
     "GeminiAgent",

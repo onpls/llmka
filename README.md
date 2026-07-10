@@ -118,6 +118,51 @@ OpenAI's implicit prompt caching — there's no `setup_cache` step, and cache hi
 up in `result.cached_tokens` / `cache_rate`. Here `reasoning_effort` maps to the effort
 level (`minimal … high`).
 
+### Provider fallback
+
+`create_agent_with_fallback` builds a primary and a fallback agent from the same config
+(same tier, tools, prompt — only the provider and api key differ) and returns a
+`FallbackAgent`. If the primary provider's API errors out — a rate limit, an outage, a bad
+key — the whole run is retried on the fallback. `retry_on` picks which exceptions trigger
+it (default: any `httpx` error).
+
+```python
+from llmka import create_agent_with_fallback, Provider, Model
+
+agent = create_agent_with_fallback(
+    provider=Provider.GEMINI,          # tried first
+    fallback_provider=Provider.OPENAI, # takes over on a primary API error
+    api_key=gemini_key,
+    fallback_api_key=openai_key,
+    model=Model.WORKHORSE, tools=[...], terminators=[...],
+    system_prompt="...", prefix_messages=[], reasoning_effort=None,
+    max_steps=8, timeout_seconds=90.0,
+)
+result = await agent.run([Message.user("hi")])   # same run() as a plain agent
+```
+
+Failover is at the `run()` boundary: the fallback restarts from your neutral messages, so
+no provider-specific reasoning state crosses over. The catch with **tools**: a tool already
+executed in the failed primary attempt runs *again* in the fallback (the run replays from
+the start, it doesn't resume) — keep tools idempotent, or accept the replay. A tool
+*raising* is not an API error and never triggers failover. To wrap two agents you built
+yourself, use `FallbackAgent(primary, fallback, retry_on=(httpx.HTTPError,))` directly.
+
+To observe failovers — log them, bump a metric, page a monitoring system — pass an
+`on_failover` callback. It's called with the primary's exception the moment a failover
+happens, and may be sync or async (an async hook is awaited); a hook that raises is logged
+and ignored so a broken monitor never sinks the run.
+
+```python
+async def on_failover(error: BaseException) -> None:
+    metrics.increment("llm.failover")
+    await alert(f"primary LLM failed: {error!r}")
+
+agent = create_agent_with_fallback(..., on_failover=on_failover)
+```
+
+Without a hook, a failover still emits a `logging.WARNING` on the `llmka.fallback` logger.
+
 ### Messages & multi-turn
 
 The loop uses one neutral message format. Build turns with `Message.user()` /
@@ -198,3 +243,4 @@ Run with `GEMINI_API_KEY=... python examples/<name>.py`:
 - `tools_and_structured_output.py` — tools + structured output together.
 - `explicit_caching.py` — cache a document prefix, answer questions that reuse it.
 - `implicit_caching.py` — automatic prefix caching (no `setup_cache`).
+- `fallback.py` — fail a run over to a second provider when the first errors.
