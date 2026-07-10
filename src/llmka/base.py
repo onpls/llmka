@@ -11,7 +11,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any
 
 import httpx
 
@@ -20,6 +20,7 @@ from .types import (
     AgentResult,
     CacheSetup,
     Model,
+    Pricing,
     ReasoningEffort,
     StepUsage,
     Terminator,
@@ -85,9 +86,9 @@ class Agent(ABC):
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
         # Prefix cache handle (system prompt + tools). Set up explicitly via
-        # setup_cache()/use_cache(); run() only references it, never creates it.
+        # setup_cache()/use_cache(); run() only references it, never creates it. The
+        # cache auto-expires at its TTL, so there's no teardown step.
         self._cache_name: str | None = None
-        self._cache_owned = False
         # Terminators are exposed to the model like any other tool, but validate the
         # submission (their names end the loop only when the verdict is accepted).
         self._tool_declarations = [t.declaration for t in self.tools] + [
@@ -146,10 +147,6 @@ class Agent(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} does not support caching")
 
-    async def _delete_owned_cache(self, name: str) -> None:
-        """Delete a cache created by _create_owned_cache. Default: no-op."""
-        return None
-
     async def count_tokens(self, messages: list[Message] | None = None) -> int:
         """Count tokens for the prefix (system prompt + tools) + optional messages.
 
@@ -162,6 +159,10 @@ class Agent(ABC):
         """Provider minimum prompt tokens for caching. Default: 0 (no minimum)."""
         return 0
 
+    def _pricing(self) -> Pricing | None:
+        """The model's pricing, for cost estimates. Default: unknown."""
+        return None
+
     async def setup_cache(self, *, ttl_seconds: int) -> CacheSetup:
         """Create a cache of the prefix (system prompt + tools) and use it for runs.
 
@@ -170,6 +171,11 @@ class Agent(ABC):
         success. If the create is rejected (usually the prefix is below the provider
         minimum) it falls back to count_tokens() to report the count and runs uncached.
         Returns a `CacheSetup` either way; a created handle is reused by every run().
+
+        Billing note: storage is charged for the full ``ttl_seconds`` (Gemini bills the
+        TTL you set, not actual time, and deleting early does not reduce it), so pick a
+        TTL that matches how long you'll use the cache. The cache auto-expires at TTL;
+        there is no teardown.
         """
         min_tokens = self._cache_min_tokens()
         try:
@@ -187,30 +193,39 @@ class Agent(ABC):
                 min_tokens,
             )
             self._cache_name = None
-            self._cache_owned = False
             return CacheSetup(tokens=tokens, min_tokens=min_tokens, name=None)
 
         self._cache_name = name
-        self._cache_owned = True
-        return CacheSetup(tokens=tokens, min_tokens=min_tokens, name=name)
+
+        pricing = self._pricing()
+        write_cost = pricing.cache_write * tokens / 1_000_000 if pricing else 0.0
+        storage_cost = (
+            pricing.cache_storage_per_hour * tokens / 1_000_000 * ttl_seconds / 3600
+            if pricing
+            else 0.0
+        )
+        logger.info(
+            "%s: cache created — %d tokens, %ds TTL; est. cost $%.5f "
+            "(write $%.5f + storage $%.5f for the full TTL)",
+            type(self).__name__,
+            tokens,
+            ttl_seconds,
+            write_cost + storage_cost,
+            write_cost,
+            storage_cost,
+        )
+        return CacheSetup(
+            tokens=tokens,
+            min_tokens=min_tokens,
+            name=name,
+            ttl_seconds=ttl_seconds,
+            write_cost_usd=write_cost,
+            storage_cost_usd=storage_cost,
+        )
 
     def use_cache(self, name: str) -> None:
-        """Attach an externally-created cache handle (not deleted by clear_cache)."""
+        """Attach an externally-created cache handle for run() to reference."""
         self._cache_name = name
-        self._cache_owned = False
-
-    async def clear_cache(self) -> None:
-        """Detach the cache; delete it only if this agent created it via setup_cache."""
-        if self._cache_owned and self._cache_name is not None:
-            await self._delete_owned_cache(self._cache_name)
-        self._cache_name = None
-        self._cache_owned = False
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        await self.clear_cache()
 
     async def _generate(
         self, client: httpx.AsyncClient, body: dict

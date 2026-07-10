@@ -41,7 +41,8 @@ dependency should be justified and, ideally, discussed before being added.
     neutral `Message`s (tool dispatch, nudging, tracing, terminator validation, usage
     accounting), and defines the abstract hooks a provider must implement. `run()` takes
     only the messages and does no cache I/O. Caching is explicit: `setup_cache(
-    ttl_seconds=)` / `use_cache(name)` / `clear_cache()` (also on `async with` exit).
+    ttl_seconds=)` / `use_cache(name)`. The cache auto-expires at its TTL and storage
+    bills the full TTL (deleting early doesn't save), so there's no teardown step.
   - `gemini.py` — `GeminiAgent(Agent)`: the reference provider, implementing the hooks
     over the Generative Language REST API plus explicit-cache helpers
     (`create_cache`/`delete_cache`).

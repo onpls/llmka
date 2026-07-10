@@ -250,6 +250,9 @@ class GeminiAgent(Agent):
     def _cache_min_tokens(self) -> int:
         return self._CACHE_MIN_TOKENS.get(self.model, 4096)
 
+    def _pricing(self) -> Pricing:
+        return self._PRICING.get(self.model, self._PRICING[Model.WORKHORSE])
+
     async def count_tokens(self, messages: list[Message] | None = None) -> int:
         """Exact token count for the prefix (system prompt + tools) + optional messages.
 
@@ -299,9 +302,3 @@ class GeminiAgent(Agent):
             tool_declarations=tool_declarations,
             ttl_seconds=ttl_seconds,
         )
-
-    async def _delete_owned_cache(self, name: str) -> None:
-        try:
-            await self.delete_cache(name=name)
-        except Exception as exc:
-            logger.warning("gemini: cache deletion failed: %s", exc)

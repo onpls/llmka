@@ -177,15 +177,26 @@ class CacheSetup:
     ``tokens`` is the prefix (system prompt + tools) token count; ``min_tokens`` is the
     provider's cache minimum. ``name`` is the cache handle if one was created, else None
     (e.g. the prefix was below the minimum — ``cached`` is then False).
+
+    Cost estimate for a created cache: ``write_cost_usd`` is the one-time write (0 on
+    Gemini) and ``storage_cost_usd`` is storage for the full ``ttl_seconds`` — billed
+    whether or not the cache is read. ``cost_usd`` sums them. All zero when uncached.
     """
 
     tokens: int
     min_tokens: int
     name: str | None = None
+    ttl_seconds: int = 0
+    write_cost_usd: float = 0.0
+    storage_cost_usd: float = 0.0
 
     @property
     def cached(self) -> bool:
         return self.name is not None
+
+    @property
+    def cost_usd(self) -> float:
+        return self.write_cost_usd + self.storage_cost_usd
 
 
 @dataclass(frozen=True)
