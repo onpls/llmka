@@ -170,6 +170,13 @@ def terminator(fn: Callable) -> Terminator:
     return Terminator(declaration=declaration, validate=invoke)
 
 
+class CacheExpiredError(Exception):
+    """Raised by run() when the cache set up via setup_cache has passed its TTL.
+
+    Catch it to re-run setup_cache() (or drop the cache) before retrying.
+    """
+
+
 @dataclass
 class CacheSetup:
     """Outcome of ``Agent.setup_cache``.

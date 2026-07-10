@@ -18,6 +18,7 @@ import httpx
 from .messages import Message, Text, ToolResult
 from .types import (
     AgentResult,
+    CacheExpiredError,
     CacheSetup,
     Model,
     Pricing,
@@ -87,8 +88,11 @@ class Agent(ABC):
         self.timeout_seconds = timeout_seconds
         # Prefix cache handle (system prompt + tools). Set up explicitly via
         # setup_cache()/use_cache(); run() only references it, never creates it. The
-        # cache auto-expires at its TTL, so there's no teardown step.
+        # cache auto-expires at its TTL, so there's no teardown step. _cache_expiry is
+        # the monotonic deadline for an owned cache (None when unknown/uncached); run()
+        # raises CacheExpiredError past it.
         self._cache_name: str | None = None
+        self._cache_expiry: float | None = None
         # Terminators are exposed to the model like any other tool, but validate the
         # submission (their names end the loop only when the verdict is accepted).
         self._tool_declarations = [t.declaration for t in self.tools] + [
@@ -193,9 +197,11 @@ class Agent(ABC):
                 min_tokens,
             )
             self._cache_name = None
+            self._cache_expiry = None
             return CacheSetup(tokens=tokens, min_tokens=min_tokens, name=None)
 
         self._cache_name = name
+        self._cache_expiry = time.monotonic() + ttl_seconds
 
         pricing = self._pricing()
         write_cost = pricing.cache_write * tokens / 1_000_000 if pricing else 0.0
@@ -224,8 +230,12 @@ class Agent(ABC):
         )
 
     def use_cache(self, name: str) -> None:
-        """Attach an externally-created cache handle for run() to reference."""
+        """Attach an externally-created cache handle for run() to reference.
+
+        Its TTL is unknown here, so run() does not check it for expiry.
+        """
         self._cache_name = name
+        self._cache_expiry = None
 
     async def _generate(
         self, client: httpx.AsyncClient, body: dict
@@ -408,7 +418,19 @@ class Agent(ABC):
         step budget — comes from the constructor; ``run`` takes only the conversation
         and does no cache I/O. It references a prefix cache only if one was set up
         explicitly via ``setup_cache()`` / ``use_cache()``.
+
+        Raises ``CacheExpiredError`` if a cache set up via ``setup_cache`` has passed
+        its TTL — call ``setup_cache`` again (or drop the cache) and retry.
         """
+        if (
+            self._cache_name is not None
+            and self._cache_expiry is not None
+            and time.monotonic() >= self._cache_expiry
+        ):
+            raise CacheExpiredError(
+                f"cache {self._cache_name} passed its TTL; call setup_cache() again"
+            )
+
         thinking_budget = self._resolve_thinking_budget(self.reasoning_effort)
 
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
