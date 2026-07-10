@@ -16,26 +16,22 @@ pip install llmka
 ## Quickstart
 
 ```python
-import asyncio
 from llmka import create_agent, Provider, Model, Message
 
-async def main():
-    agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key="...",              # your Gemini API key
-        model=Model.WORKHORSE,      # FLAGSHIP | WORKHORSE | CHEAP
-        tools=[],
-        terminators=[],
-        system_prompt="You are a helpful assistant.",
-        prefix_messages=[],
-        reasoning_effort=None,
-        max_steps=8,
-        timeout_seconds=90.0,
-    )
-    result = await agent.run([Message.user("Say hi in one word.")])
-    print(result.format_trace())
-
-asyncio.run(main())
+agent = create_agent(
+    provider=Provider.GEMINI,
+    api_key="...",              # your Gemini API key
+    model=Model.WORKHORSE,      # FLAGSHIP | WORKHORSE | CHEAP
+    tools=[],
+    terminators=[],
+    system_prompt="You are a helpful assistant.",
+    prefix_messages=[],
+    reasoning_effort=None,
+    max_steps=8,
+    timeout_seconds=90.0,
+)
+result = await agent.run([Message.user("Say hi in one word.")])
+print(result.format_trace())
 ```
 
 Every argument is required — you set the whole configuration yourself. The snippets below
