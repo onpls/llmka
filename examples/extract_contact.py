@@ -1,9 +1,7 @@
-"""Structured output straight from a Pydantic model.
+"""Structured output from a Pydantic model via `model_terminator`.
 
-`model_terminator(Contact)` turns the model into a validating terminator: its fields
-become the tool schema the LLM fills, `Contact.model_validate` checks each submission,
-and a ValidationError is fed back as the correction hint. `submit.parse(result)` returns
-the accepted, typed `Contact` instance.
+The model's fields become the tool schema, `model_validate` is the check, and
+`submit.parse(result)` returns the typed instance.
 
 Run:  GEMINI_API_KEY=... python examples/extract_contact.py "Jane Doe, jane@acme.io"
 """

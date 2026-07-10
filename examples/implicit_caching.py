@@ -1,15 +1,8 @@
-"""Observe *implicit* caching — no setup_cache, just a shared prefix reused across runs.
+"""Implicit caching — no setup_cache, just a large shared prefix reused across runs.
 
-Gemini caches repeated prompt prefixes automatically (on by default for 2.5+/3.x), with
-no cache to create or manage and no storage cost. This agent has a large fixed
-prefix (system prompt + prefix_messages) but never calls `setup_cache`; each `run()`
-re-sends that prefix followed by a new question, so from the second call on the shared
-prefix should hit the implicit cache — watch the `cache:` rate climb.
-
-Caveat: implicit hits are best-effort — not guaranteed and often inconsistent (they
-depend on timing and load, and any change to the prefix misses). For guaranteed savings
-use `setup_cache` (explicit). Requires a prefix over the minimum (4096 tokens on Gemini
-3.x) — the short policy is repeated below to clear it.
+Gemini caches a repeated prompt prefix automatically (best-effort, no storage cost) —
+watch the `cache:` rate. For guaranteed savings use `setup_cache` (explicit). The short
+policy is repeated to clear the 4096-token minimum.
 
 Run:  GEMINI_API_KEY=... python examples/implicit_caching.py
 """

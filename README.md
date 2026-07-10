@@ -1,225 +1,195 @@
 # llmka
 
-A lightweight Python toolkit for building **LLM clients and agents** — without the weight of a framework.
+A lightweight, **framework-independent** toolkit for building LLM clients and agents.
+No LangChain, no LangGraph — just raw HTTP (`httpx`) and `pydantic`, and you own the loop.
 
-## Philosophy
+- Small, transparent core you can read end-to-end; minimal dependencies.
+- Provider-neutral **model tiers** and a neutral **message** format.
+- One provider today (Gemini); others slot in by implementing two hooks.
 
-`llmka` is deliberately **framework-independent**. It does **not** depend on
-[LangChain](https://github.com/langchain-ai/langchain),
-[LangGraph](https://github.com/langchain-ai/langgraph),
-or any comparable orchestration/agent framework.
-
-The goal is a small, transparent, dependency-light core you can read end-to-end and
-build on directly:
-
-- **No hidden abstractions.** You own the control flow of your agents.
-- **Minimal dependencies.** The core stays free of heavyweight third-party frameworks.
-- **Bring your own provider.** Talk to any LLM API without adapting to a framework's worldview.
-
-If a feature can only be built by pulling in LangChain, LangGraph, or a similar
-framework, it does not belong in `llmka`.
-
-Runtime dependencies are kept to two focused libraries:
-[`httpx`](https://www.python-httpx.org/) for raw-HTTP provider calls and
-[`pydantic`](https://docs.pydantic.dev/) for validating structured results. Providers
-are talked to over raw HTTP, not through their SDKs — and neither dependency is an agent
-framework.
-
-## Requirements
-
-- Python >= 3.14
-
-## Installation
+Requires Python >= 3.14.
 
 ```bash
 pip install llmka
 ```
 
-## Usage
-
-Define tools as typed async functions and run a provider ReAct loop:
+## Quickstart
 
 ```python
 import asyncio
-from typing import Annotated
-
-from llmka import tool, Message, Model, GeminiAgent, ReasoningEffort
-
-@tool
-async def get_weather(city: Annotated[str, "City to look up"]) -> str:
-    """Return the current weather for a city."""
-    return f"It's sunny in {city}."
+from llmka import create_agent, Provider, Model, Message
 
 async def main():
-    agent = GeminiAgent(
-        api_key="...",
-        model=Model.WORKHORSE,   # FLAGSHIP | WORKHORSE | CHEAP
-        tools=[get_weather],
+    agent = create_agent(
+        provider=Provider.GEMINI,
+        api_key="...",              # your Gemini API key
+        model=Model.WORKHORSE,      # FLAGSHIP | WORKHORSE | CHEAP
+        tools=[],
         terminators=[],
         system_prompt="You are a helpful assistant.",
-        prefix_messages=[],   # fixed starting messages, if any
-        reasoning_effort=ReasoningEffort.LOW,
-        max_steps=15,
+        prefix_messages=[],
+        reasoning_effort=None,
+        max_steps=8,
         timeout_seconds=90.0,
     )
-    result = await agent.run([Message.user("Weather in Prague?")])
+    result = await agent.run([Message.user("Say hi in one word.")])
     print(result.format_trace())
-    print(f"cost: ${result.cost_usd:.5f}  cache: {result.cache_rate:.0%}")
 
 asyncio.run(main())
 ```
 
-The `@tool` decorator turns the function's type hints and docstring into a JSON-schema
-tool declaration; `AgentResult` aggregates per-step token usage, cost, and a readable
-trace.
+Every argument is required — you state the full configuration explicitly. The snippets
+below abbreviate construction as `create_agent(...)`.
+
+## Features
+
+### Tools
+
+`@tool` turns a typed async function into a JSON-schema tool: type hints become the
+parameter schema, the docstring becomes the description.
+
+```python
+from typing import Annotated
+from llmka import tool
+
+@tool
+async def get_weather(city: Annotated[str, "City name"]) -> str:
+    """Return the current weather for a city."""
+    return f"It's sunny in {city}."
+
+agent = create_agent(..., tools=[get_weather])
+result = await agent.run([Message.user("Weather in Oslo?")])
+```
 
 ### Validated termination
 
-Terminators are passed separately (`terminators=[...]`) and *validate* the model's
-submission instead of blindly ending the loop. A `@terminator` returns a `Verdict`:
-when accepted the loop stops and `AgentResult.terminator` is set to its name; when
-rejected the `feedback` is shown to the model as the tool result and the loop continues,
-so the model can correct and resubmit (bounded by `max_steps`).
+Terminators *validate* the model's answer instead of blindly ending the loop. A
+`@terminator` returns a `Verdict`; on rejection the feedback is fed back and the model
+corrects and resubmits (bounded by `max_steps`).
 
 ```python
 from llmka import terminator, Verdict
 
 @terminator
-async def final_answer(answer: Annotated[str, "The result, e.g. '92 EUR'"]) -> Verdict:
-    """Submit the final answer for validation."""
-    if not any(code in answer for code in ("USD", "EUR", "GBP")):
-        return Verdict(False, "Include the target currency code, e.g. '92 EUR'.")
+async def final_answer(amount: Annotated[str, "e.g. '92 EUR'"]) -> Verdict:
+    """Submit the final answer."""
+    if "EUR" not in amount:
+        return Verdict(False, "Include the currency, e.g. '92 EUR'.")
     return Verdict(True)
+
+agent = create_agent(..., terminators=[final_answer])
+result = await agent.run([Message.user("Convert 100 USD at 0.92.")])
+assert result.terminator == "final_answer"   # None if never accepted
 ```
 
-A terminator that never rejects is just `return Verdict(True)`.
+### Structured output (Pydantic)
 
-### Structured output from a Pydantic model
-
-`model_terminator(Model)` turns a Pydantic model into a validating terminator — this is
-the idiomatic way to get typed, structured output. The model's fields (and their
-`Field(description=...)`) become the tool schema the LLM fills; each submission is
-checked with `Model.model_validate`, and a `ValidationError` is fed back as the
-correction hint. `submit.parse(result)` returns the accepted, typed instance:
+`model_terminator(Model)` builds a validating terminator straight from a Pydantic model:
+the fields become the tool schema, `model_validate` is the check, and `.parse(result)`
+returns the typed instance.
 
 ```python
-from pydantic import BaseModel, Field, field_validator
-from llmka import create_agent, model_terminator, Message, Model, Provider, ReasoningEffort
+from pydantic import BaseModel, Field
+from llmka import model_terminator
 
 class Contact(BaseModel):
-    name: str = Field(description="Person's full name")
+    name: str = Field(description="Full name")
     email: str = Field(description="Email address")
-    company: str | None = Field(default=None, description="Company or organization")
 
-    @field_validator("email")
-    @classmethod
-    def _valid_email(cls, v: str) -> str:
-        if "@" not in v:
-            raise ValueError("must be a valid address")
-        return v
-
-submit = model_terminator(Contact)              # ModelTerminator[Contact]
-agent = create_agent(
-    provider=Provider.GEMINI, api_key="...", model=Model.WORKHORSE,
-    tools=[], terminators=[submit],
-    system_prompt="Extract the contact and submit it.", prefix_messages=[],
-    reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
-)
-result = await agent.run([Message.user("Jane, jane@acme.io")])
-contact = submit.parse(result)                  # Contact | None, already validated
+submit = model_terminator(Contact)
+agent = create_agent(..., tools=[], terminators=[submit])
+result = await agent.run([Message.user("Jane Doe, jane@acme.io")])
+contact: Contact | None = submit.parse(result)
 ```
 
-An agent with no tools and one such terminator *is* a structured-extraction call — no
-separate machinery. See `examples/extract_contact.py`. (Field schemas are flat; a field
-whose type is another model currently falls back to a string.)
-
-### Model tiers and `create_agent`
+### Model tiers & providers
 
 `model` is a provider-neutral **capability tier** — `Model.FLAGSHIP` (smartest),
-`Model.WORKHORSE` (balanced default), or `Model.CHEAP` (fastest/cheapest). Each provider
-maps it to a concrete model id internally, so switching providers or models is a
-one-token change. For Gemini: `FLAGSHIP` → `gemini-3.1-pro-preview`, `WORKHORSE` →
-`gemini-3.5-flash`, `CHEAP` → `gemini-3.5-flash-lite`.
-
-`create_agent` picks the provider (the tier alone doesn't identify it) so you don't
-import a concrete agent class:
+`Model.WORKHORSE` (balanced), `Model.CHEAP` (fastest). Each provider maps it to a concrete
+id, so switching model or provider is a one-token change.
 
 ```python
-from llmka import create_agent, Provider, Model, ReasoningEffort
+agent = create_agent(provider=Provider.GEMINI, model=Model.FLAGSHIP, ...)
+```
 
-agent = create_agent(
-    provider=Provider.GEMINI,
-    api_key="...",
-    model=Model.WORKHORSE,
-    tools=[get_weather],
-    terminators=[],
-    system_prompt="You are a helpful assistant.",
-    prefix_messages=[],
-    reasoning_effort=ReasoningEffort.LOW,
-    max_steps=15,
-    timeout_seconds=90.0,
-)
+Gemini: FLAGSHIP → `gemini-3.1-pro-preview`, WORKHORSE → `gemini-3.5-flash`, CHEAP →
+`gemini-3.5-flash-lite`. `reasoning_effort` (`ReasoningEffort.LOW … MAX`) sets the
+thinking budget.
+
+### Messages & multi-turn
+
+The loop speaks a neutral message format. Build turns with `Message.user()` /
+`Message.assistant()`, and continue a conversation by passing the prior transcript back.
+
+```python
+history = [Message.user("My name is Sam.")]
+r1 = await agent.run(history)
+history = r1.contents + [Message.user("What's my name?")]
+r2 = await agent.run(history)     # remembers "Sam"
 ```
 
 ### Caching
 
-Caching is explicit — `run()` never writes a cache on its own. Call `setup_cache()` to
-cache the agent's fixed prefix (system prompt + tools) once; every subsequent `run()`
-references it, so the write cost amortizes across many calls:
+Caching is explicit — `run()` never writes a cache on its own. `setup_cache` caches the
+fixed prefix (system prompt + tools + `prefix_messages`) once; every `run()` reuses it.
 
 ```python
-agent = create_agent(...)
-setup = await agent.setup_cache(ttl_seconds=600)   # writes once; auto-expires at TTL
-print(setup.tokens, setup.cached, setup.cost_usd)  # cost_usd = write + full-TTL storage
-for q in queries:
-    await agent.run([Message.user(q)])             # all reuse the cache
+setup = await agent.setup_cache(ttl_seconds=600)
+print(setup.tokens, setup.cached, setup.cost_usd)   # cost = write + full-TTL storage
+for q in questions:
+    await agent.run([Message.user(q)])              # all reuse the cache
 ```
 
-> **Billing:** Gemini charges cache *storage* for the **full TTL you set** (prorated to
-> the minute), whether or not you read it — and **deleting early does not reduce it**.
-> So there's no teardown step: the cache auto-expires at its TTL. Pick `ttl_seconds` to
-> match how long you'll actually use the cache. `setup_cache` logs the estimated cost,
-> and `CacheSetup` exposes it as `write_cost_usd`, `storage_cost_usd` (for the full TTL),
-> and `cost_usd` (the sum).
+- Below the provider minimum (4096 tokens on Gemini 3.x) the create is rejected and it
+  runs uncached (`setup.cached is False`).
+- Gemini bills storage for the **full TTL** (deleting early doesn't save), so the cache
+  just auto-expires; `run()` raises `CacheExpiredError` past it.
+- Without an explicit cache, Gemini's **implicit** prefix caching still applies for free —
+  see `result.cache_rate`.
+- `await agent.count_tokens(messages)` gives an exact token count.
 
-- `setup_cache(ttl_seconds=...)` tries to create the cache; the create response carries
-  the prefix token count, so a successful cache costs no extra call. If the prefix is
-  below the minimum (4096 tokens for Gemini 3.x) the create is rejected, and it falls back
-  to `count_tokens()` to report the count and runs uncached. Either way it returns a
-  `CacheSetup(tokens, min_tokens, name, ...)` (`name is None` ⇒ not cached).
-- `await agent.count_tokens(messages=None)` gives an exact count (Gemini's free
-  `countTokens` endpoint) for the prefix plus any messages.
-- `prefix_messages=[...]` on the constructor is a fixed message chain prepended to every
-  run (e.g. a shared document or few-shot examples). It's part of the cached prefix —
-  when a cache is active it rides in the cache (not re-sent each request); otherwise it's
-  prepended inline. Large `prefix_messages` are often what push the prefix past the cache
-  minimum (see `examples/document_qa.py`).
-- `use_cache(name)` attaches an externally-created handle so **one cache can back many
-  agents** (e.g. per-request agents with the same prefix).
-- Without a cache, Gemini's implicit prefix caching still applies for free and shows up in
-  `cache_rate`/cost.
+### Fixed prefix (`prefix_messages`)
+
+`prefix_messages` is a fixed chain (a document, few-shot examples) prepended to every run —
+and baked into the cache when one is set up, so it isn't re-sent per request.
+
+```python
+agent = create_agent(..., prefix_messages=[Message.user(long_document)])
+await agent.setup_cache(ttl_seconds=600)          # the document rides in the cache
+await agent.run([Message.user("Summarize section 3.")])
+```
+
+### Usage & cost
+
+`AgentResult` aggregates per-step usage across the whole run.
+
+```python
+r = await agent.run([Message.user("hi")])
+r.input_tokens, r.output_tokens, r.cached_tokens
+r.cache_rate, r.cost_usd
+print(r.format_trace())     # thoughts, tool calls/results, nudges, per step
+```
+
+## Examples
+
+Run with `GEMINI_API_KEY=... python examples/<name>.py`:
+
+- `chat.py` — multi-turn conversation, no tools.
+- `currency_convert.py` — tools + a validated terminator.
+- `extract_contact.py` — structured output from a Pydantic model.
+- `weather_report.py` — tools + structured output together.
+- `document_qa.py` — cache a document prefix, answer questions that reuse it.
+- `implicit_caching.py` — automatic prefix caching (no `setup_cache`).
 
 ## Adding a provider
 
-The ReAct loop lives once in the `Agent` base class and works entirely in neutral
-`Message`s (see `messages.py`). A new provider subclasses `Agent` and implements only
-the parts that differ — endpoint/auth, and the two translation hooks: `_build_body`
-(**serialize** neutral messages + config into the provider's request) and `_parse_step`
-(**parse** a response back into a neutral assistant message). It never touches the loop,
-tracing, or usage accounting. It also sets a `models` map (each `Model` tier → concrete
-id) plus per-tier pricing and thinking budgets. `GeminiAgent` is the reference
-implementation. To make it reachable from `create_agent`, add a `Provider` enum value and
-one line to `_REGISTRY` in `factory.py`.
-
-Because messages are neutral, each provider maps them to its own literals — e.g. Gemini
-serializes an assistant turn to `role: "model"` with `functionCall` parts and tool
-results to a `functionResponse` part in a user turn, whereas GPT would use
-`role: "assistant"` with `tool_calls` and a separate `role: "tool"` message.
+Subclass `Agent`, set the `models` tier→id map (plus per-tier pricing and thinking
+budgets), and implement the hooks: `_endpoint`, `_apply_auth`, `_build_body` (serialize
+neutral messages → request), `_parse_step` (parse → neutral message), and `_parse_usage`.
+The ReAct loop, tracing, caching, and usage accounting are shared. Then add a `Provider`
+value and a `_REGISTRY` line in `factory.py`. `GeminiAgent` is the reference.
 
 ## Status
 
-Early development — the public API is not yet stable.
-
-## License
-
-See repository for license details.
+Early (0.1.0) — the public API is not yet stable. One provider (Gemini) today; the design
+is set up so others slot in by implementing the two message hooks.

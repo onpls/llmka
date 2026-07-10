@@ -1,10 +1,7 @@
 """Document Q&A over a cached prefix.
 
-The document is the agent's fixed ``prefix_messages`` (a starting message chain) rather
-than stuffed into every prompt. ``setup_cache()`` bakes those messages (+ system prompt)
-into the provider cache once, so each question reuses them — the document isn't re-sent
-or billed at the full input rate on every call. Without a cache the prefix messages are
-simply prepended inline instead.
+The document is the agent's `prefix_messages`; `setup_cache` bakes it (+ system prompt)
+into the cache once, so each question reuses it instead of re-sending the document.
 
 Run:  GEMINI_API_KEY=... python examples/document_qa.py
 """
