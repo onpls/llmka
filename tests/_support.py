@@ -5,9 +5,10 @@ ReAct loop runs with no network. ``gen_response``/``fc``/``txt`` build the minim
 Gemini ``generateContent`` shapes the parser expects.
 """
 
+import json
 from typing import Any
 
-from llmka import GeminiAgent, Model
+from llmka import GeminiAgent, Model, OpenAIAgent
 
 
 def gen_response(*parts: dict, usage: dict | None = None) -> dict:
@@ -59,6 +60,73 @@ def make_agent(
 ) -> ScriptedGemini:
     """Construct a ScriptedGemini with test defaults for the obligatory params."""
     return ScriptedGemini(
+        responses=responses,
+        api_key="test-key",
+        model=model,
+        tools=list(tools),
+        terminators=list(terminators),
+        system_prompt=system_prompt,
+        prefix_messages=list(prefix_messages),
+        reasoning_effort=reasoning_effort,
+        max_steps=max_steps,
+        timeout_seconds=5.0,
+    )
+
+
+def oai_response(*items: dict, usage: dict | None = None) -> dict:
+    """A minimal Responses API response carrying the given output items."""
+    return {
+        "output": list(items),
+        "usage": usage
+        or {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 0},
+        },
+    }
+
+
+def oai_fc(name: str, call_id: str = "call_1", **args: Any) -> dict:
+    """A function_call output item (arguments serialized as JSON, as OpenAI does)."""
+    return {
+        "type": "function_call",
+        "call_id": call_id,
+        "name": name,
+        "arguments": json.dumps(args),
+    }
+
+
+def oai_msg(text: str) -> dict:
+    """A message output item carrying assistant text."""
+    return {"type": "message", "content": [{"type": "output_text", "text": text}]}
+
+
+class ScriptedOpenAI(OpenAIAgent):
+    """OpenAIAgent whose ``_generate`` pops from a queue of canned responses."""
+
+    def __init__(self, *, responses, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._responses = list(responses)
+        self.sent_bodies: list[dict] = []
+
+    async def _generate(self, client, body):
+        self.sent_bodies.append(body)
+        return self._responses.pop(0), 1.0
+
+
+def make_openai_agent(
+    *,
+    responses=(),
+    tools=(),
+    terminators=(),
+    system_prompt="You are a test.",
+    prefix_messages=(),
+    reasoning_effort=None,
+    max_steps=4,
+    model=Model.WORKHORSE,
+) -> ScriptedOpenAI:
+    """Construct a ScriptedOpenAI with test defaults for the obligatory params."""
+    return ScriptedOpenAI(
         responses=responses,
         api_key="test-key",
         model=model,

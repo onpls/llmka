@@ -1,15 +1,16 @@
 """Tools + structured output: call a tool, then submit a validated Pydantic result.
 
 Run:  GEMINI_API_KEY=... python examples/tools_and_structured_output.py
+      OPENAI_API_KEY=... python examples/tools_and_structured_output.py -p openai
 """
 
 import asyncio
-import os
 from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from llmka import Message, Model, Provider, create_agent, model_terminator, tool
+from _common import cli_provider
+from llmka import Message, Model, create_agent, model_terminator, tool
 
 _WEATHER = {"Oslo": (4, "cloudy"), "Cairo": (33, "sunny")}
 
@@ -33,9 +34,10 @@ submit = model_terminator(Report)
 
 
 async def main() -> None:
+    provider, api_key, _ = cli_provider()
     agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key=os.environ["GEMINI_API_KEY"],
+        provider=provider,
+        api_key=api_key,
         model=Model.WORKHORSE,
         tools=[get_weather],
         terminators=[submit],

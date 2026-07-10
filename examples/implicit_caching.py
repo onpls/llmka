@@ -1,16 +1,17 @@
 """Implicit caching — no setup_cache, just a large shared prefix reused across runs.
 
-Gemini caches a repeated prompt prefix automatically (best-effort, no storage cost) —
-watch the `cache:` rate. For guaranteed savings use `setup_cache` (explicit). The short
-policy is repeated to clear the 4096-token minimum.
+Gemini and OpenAI both cache a repeated prompt prefix automatically (best-effort, no
+storage cost) — watch the `cache:` rate. For guaranteed savings on Gemini use
+`setup_cache` (explicit). The short policy is repeated to clear the cache minimum.
 
 Run:  GEMINI_API_KEY=... python examples/implicit_caching.py
+      OPENAI_API_KEY=... python examples/implicit_caching.py -p openai
 """
 
 import asyncio
-import os
 
-from llmka import Message, Model, Provider, create_agent
+from _common import cli_provider
+from llmka import Message, Model, create_agent
 
 # A short policy repeated to clear the 4096-token cache minimum for the demo.
 DOCUMENT = (
@@ -36,9 +37,10 @@ QUESTIONS = [
 
 
 async def main() -> None:
+    provider, api_key, _ = cli_provider()
     agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key=os.environ["GEMINI_API_KEY"],
+        provider=provider,
+        api_key=api_key,
         model=Model.WORKHORSE,
         tools=[],
         terminators=[],

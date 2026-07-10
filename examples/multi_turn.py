@@ -1,18 +1,20 @@
 """Multi-turn chat — no tools, the conversation is carried across runs.
 
 Run:  GEMINI_API_KEY=... python examples/multi_turn.py
+      OPENAI_API_KEY=... python examples/multi_turn.py --provider openai
 """
 
 import asyncio
-import os
 
-from llmka import Message, Model, Provider, create_agent
+from _common import cli_provider
+from llmka import Message, Model, create_agent
 
 
 async def main() -> None:
+    provider, api_key, _ = cli_provider()
     agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key=os.environ["GEMINI_API_KEY"],
+        provider=provider,
+        api_key=api_key,
         model=Model.WORKHORSE,
         tools=[],
         terminators=[],

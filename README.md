@@ -112,6 +112,12 @@ Gemini: FLAGSHIP → `gemini-3.1-pro-preview`, WORKHORSE → `gemini-3.5-flash`,
 `gemini-3.5-flash-lite`. `reasoning_effort` (`ReasoningEffort.LOW … MAX`) sets the
 thinking budget.
 
+OpenAI (`Provider.OPENAI`): FLAGSHIP → `gpt-5.6-sol`, WORKHORSE → `gpt-5.6-terra`, CHEAP →
+`gpt-5.6-luna`. It uses the Responses API (so reasoning survives tool turns) and relies on
+OpenAI's implicit prompt caching — there's no `setup_cache` step, and cache hits still show
+up in `result.cached_tokens` / `cache_rate`. Here `reasoning_effort` maps to the effort
+level (`minimal … high`).
+
 ### Messages & multi-turn
 
 The loop uses one neutral message format. Build turns with `Message.user()` /

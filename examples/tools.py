@@ -1,19 +1,18 @@
 """Two-tool agent: look up an FX rate, then convert with a calculator.
 
 Run:  GEMINI_API_KEY=... python examples/tools.py "Convert 100 USD to EUR"
+      OPENAI_API_KEY=... python examples/tools.py -p openai "100 USD to EUR"
 """
 
 import ast
 import asyncio
 import operator
-import os
-import sys
 from typing import Annotated
 
+from _common import cli_provider
 from llmka import (
     Message,
     Model,
-    Provider,
     ReasoningEffort,
     Verdict,
     create_agent,
@@ -87,10 +86,12 @@ SYSTEM_PROMPT = (
 )
 
 
-async def main(query: str) -> None:
+async def main() -> None:
+    provider, api_key, args = cli_provider()
+    query = args[0] if args else "Convert 100 USD to EUR"
     agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key=os.environ["GEMINI_API_KEY"],
+        provider=provider,
+        api_key=api_key,
         model=Model.WORKHORSE,
         tools=[get_exchange_rate, calculate],
         terminators=[final_answer],
@@ -106,5 +107,4 @@ async def main(query: str) -> None:
 
 
 if __name__ == "__main__":
-    query = sys.argv[1] if len(sys.argv) > 1 else "Convert 100 USD to EUR"
-    asyncio.run(main(query))
+    asyncio.run(main())

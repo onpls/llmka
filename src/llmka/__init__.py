@@ -4,6 +4,7 @@ from .base import Agent, ParsedStep
 from .factory import Provider, create_agent
 from .gemini import GeminiAgent
 from .messages import Message, Text, ToolResult
+from .openai import OpenAIAgent
 from .results import (
     AgentResult,
     CacheExpiredError,
@@ -31,6 +32,7 @@ __all__ = [
     "Provider",
     "Model",
     "GeminiAgent",
+    "OpenAIAgent",
     "AgentResult",
     "CacheSetup",
     "CacheExpiredError",

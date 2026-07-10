@@ -11,6 +11,7 @@ from enum import StrEnum
 from .base import Agent
 from .gemini import GeminiAgent
 from .messages import Message
+from .openai import OpenAIAgent
 from .tools import Terminator, Tool
 from .types import Model, ReasoningEffort
 
@@ -19,11 +20,13 @@ class Provider(StrEnum):
     """Which provider backs the agent. The model tier (`Model`) is passed separately."""
 
     GEMINI = "gemini"
+    OPENAI = "openai"
 
 
 # Provider -> agent class. One line per provider.
 _REGISTRY: dict[Provider, type[Agent]] = {
     Provider.GEMINI: GeminiAgent,
+    Provider.OPENAI: OpenAIAgent,
 }
 
 

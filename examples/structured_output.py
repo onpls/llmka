@@ -4,18 +4,17 @@ The model's fields become the tool schema, `model_validate` is the check, and
 `submit.parse(result)` returns the typed instance.
 
 Run:  GEMINI_API_KEY=... python examples/structured_output.py "Jane Doe, jane@acme.io"
+      OPENAI_API_KEY=... python examples/structured_output.py -p openai "Jane Doe"
 """
 
 import asyncio
-import os
-import sys
 
 from pydantic import BaseModel, Field, field_validator
 
+from _common import cli_provider
 from llmka import (
     Message,
     Model,
-    Provider,
     ReasoningEffort,
     create_agent,
     model_terminator,
@@ -38,10 +37,12 @@ class Contact(BaseModel):
 submit = model_terminator(Contact)
 
 
-async def main(text: str) -> None:
+async def main() -> None:
+    provider, api_key, args = cli_provider()
+    text = args[0] if args else "Jane Doe, jane@acme.io, Acme Corp"
     agent = create_agent(
-        provider=Provider.GEMINI,
-        api_key=os.environ["GEMINI_API_KEY"],
+        provider=provider,
+        api_key=api_key,
         model=Model.WORKHORSE,
         tools=[],
         terminators=[submit],
@@ -62,5 +63,4 @@ async def main(text: str) -> None:
 
 
 if __name__ == "__main__":
-    text = sys.argv[1] if len(sys.argv) > 1 else "Jane Doe, jane@acme.io, Acme Corp"
-    asyncio.run(main(text))
+    asyncio.run(main())
