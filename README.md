@@ -57,6 +57,7 @@ async def main():
         tools=[get_weather],
         terminators=[],
         system_prompt="You are a helpful assistant.",
+        prefix_messages=[],   # fixed starting messages, if any
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=15,
         timeout_seconds=90.0,
@@ -121,7 +122,7 @@ submit = model_terminator(Contact)              # ModelTerminator[Contact]
 agent = create_agent(
     provider=Provider.GEMINI, api_key="...", model=Model.WORKHORSE,
     tools=[], terminators=[submit],
-    system_prompt="Extract the contact and submit it.",
+    system_prompt="Extract the contact and submit it.", prefix_messages=[],
     reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
 )
 result = await agent.run([Message.user("Jane, jane@acme.io")])
@@ -153,6 +154,7 @@ agent = create_agent(
     tools=[get_weather],
     terminators=[],
     system_prompt="You are a helpful assistant.",
+    prefix_messages=[],
     reasoning_effort=ReasoningEffort.LOW,
     max_steps=15,
     timeout_seconds=90.0,
@@ -187,6 +189,11 @@ for q in queries:
   `CacheSetup(tokens, min_tokens, name, ...)` (`name is None` ⇒ not cached).
 - `await agent.count_tokens(messages=None)` gives an exact count (Gemini's free
   `countTokens` endpoint) for the prefix plus any messages.
+- `prefix_messages=[...]` on the constructor is a fixed message chain prepended to every
+  run (e.g. a shared document or few-shot examples). It's part of the cached prefix —
+  when a cache is active it rides in the cache (not re-sent each request); otherwise it's
+  prepended inline. Large `prefix_messages` are often what push the prefix past the cache
+  minimum (see `examples/document_qa.py`).
 - `use_cache(name)` attaches an externally-created handle so **one cache can back many
   agents** (e.g. per-request agents with the same prefix).
 - Without a cache, Gemini's implicit prefix caching still applies for free and shows up in

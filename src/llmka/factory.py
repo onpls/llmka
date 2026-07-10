@@ -10,6 +10,7 @@ from enum import StrEnum
 
 from .base import Agent
 from .gemini import GeminiAgent
+from .messages import Message
 from .types import Model, ReasoningEffort, Terminator, Tool
 
 
@@ -33,6 +34,7 @@ def create_agent(
     tools: list[Tool],
     terminators: list[Terminator],
     system_prompt: str,
+    prefix_messages: list[Message],
     reasoning_effort: ReasoningEffort | None,
     max_steps: int,
     timeout_seconds: float,
@@ -53,6 +55,7 @@ def create_agent(
         tools=tools,
         terminators=terminators,
         system_prompt=system_prompt,
+        prefix_messages=prefix_messages,
         reasoning_effort=reasoning_effort,
         max_steps=max_steps,
         timeout_seconds=timeout_seconds,

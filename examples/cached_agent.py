@@ -52,6 +52,7 @@ async def main() -> None:
         tools=[],
         terminators=[],
         system_prompt=SYSTEM_PROMPT,
+        prefix_messages=[],
         reasoning_effort=None,
         max_steps=1,
         timeout_seconds=90.0,

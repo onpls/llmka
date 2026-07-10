@@ -48,6 +48,7 @@ async def main(text: str) -> None:
         tools=[],
         terminators=[submit],
         system_prompt="Extract the contact from the user's text and submit it.",
+        prefix_messages=[],
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=3,
         timeout_seconds=90.0,

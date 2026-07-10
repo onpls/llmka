@@ -205,9 +205,10 @@ class GeminiAgent(Agent):
         *,
         system_prompt: str = "",
         tool_declarations: list[dict] | None = None,
+        contents: list[dict] | None = None,
         ttl_seconds: int = 300,
     ) -> tuple[str, int]:
-        """Upload system prompt + tools as CachedContent; return (name, token count).
+        """Cache the system prompt + tools (+ contents); return (name, token count).
 
         Minimum size: _CACHE_MIN_TOKENS[self.model] (4096 for Gemini 3.x).
         Raises httpx.HTTPStatusError on failure (including content-too-small).
@@ -220,6 +221,8 @@ class GeminiAgent(Agent):
             body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         if tool_declarations:
             body["tools"] = [{"functionDeclarations": tool_declarations}]
+        if contents:
+            body["contents"] = contents
 
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             resp = await client.post(
@@ -293,6 +296,7 @@ class GeminiAgent(Agent):
         self,
         system_prompt: str,
         tool_declarations: list[dict] | None,
+        prefix_messages: list[Message],
         ttl_seconds: int,
     ) -> tuple[str, int]:
         # Let httpx.HTTPStatusError (e.g. too-small prefix) propagate; setup_cache
@@ -300,5 +304,6 @@ class GeminiAgent(Agent):
         return await self.create_cache(
             system_prompt=system_prompt,
             tool_declarations=tool_declarations,
+            contents=[self._to_content(m) for m in prefix_messages],
             ttl_seconds=ttl_seconds,
         )

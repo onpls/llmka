@@ -68,6 +68,7 @@ class Agent(ABC):
         tools: list[Tool],
         terminators: list[Terminator],
         system_prompt: str,
+        prefix_messages: list[Message],
         reasoning_effort: ReasoningEffort | None,
         max_steps: int,
         timeout_seconds: float,
@@ -81,6 +82,9 @@ class Agent(ABC):
                 f"{type(self).__name__} has no model for tier {model}"
             ) from None
         self.system_prompt = system_prompt
+        # Fixed starting messages, prepended to every run. When a cache is set up they
+        # are baked into the cached prefix (so not re-sent); otherwise prepended inline.
+        self.prefix_messages = list(prefix_messages)
         self.tools = list(tools)
         self.terminators = list(terminators)
         self.reasoning_effort = reasoning_effort
@@ -142,12 +146,14 @@ class Agent(ABC):
         self,
         system_prompt: str,
         tool_declarations: list[dict] | None,
+        prefix_messages: list[Message],
         ttl_seconds: int,
     ) -> tuple[str, int]:
         """Create a provider cache of the prefix; return (handle, cached token count).
 
-        Raises httpx.HTTPStatusError if the prefix is too small (or on other errors);
-        setup_cache handles that. Default: unsupported.
+        The prefix is the system prompt + tools + ``prefix_messages``. Raises
+        httpx.HTTPStatusError if it is too small (or on other errors); setup_cache
+        handles that. Default: unsupported.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support caching")
 
@@ -184,11 +190,14 @@ class Agent(ABC):
         min_tokens = self._cache_min_tokens()
         try:
             name, tokens = await self._create_owned_cache(
-                self.system_prompt, self._tool_declarations, ttl_seconds
+                self.system_prompt,
+                self._tool_declarations,
+                self.prefix_messages,
+                ttl_seconds,
             )
         except httpx.HTTPStatusError as exc:
             # Usually the prefix is too small — count it so the caller sees why.
-            tokens = await self.count_tokens()
+            tokens = await self.count_tokens(self.prefix_messages)
             logger.info(
                 "%s: cache not created (%s); prefix %d tokens < min %d — uncached",
                 type(self).__name__,
@@ -430,6 +439,11 @@ class Agent(ABC):
             raise CacheExpiredError(
                 f"cache {self._cache_name} passed its TTL; call setup_cache() again"
             )
+
+        # The fixed prefix messages are baked into the cache when one is active;
+        # otherwise they are prepended inline so the model still sees them.
+        if self._cache_name is None:
+            messages = [*self.prefix_messages, *messages]
 
         thinking_budget = self._resolve_thinking_budget(self.reasoning_effort)
 

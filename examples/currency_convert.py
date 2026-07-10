@@ -95,6 +95,7 @@ async def main(query: str) -> None:
         tools=[get_exchange_rate, calculate],
         terminators=[final_answer],
         system_prompt=SYSTEM_PROMPT,
+        prefix_messages=[],
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=15,
         timeout_seconds=90.0,
