@@ -31,21 +31,23 @@ dependency should be justified and, ideally, discussed before being added.
 ## Layout
 
 - `src/llmka/` — package source
-  - `types.py` — provider-agnostic types: `Tool`/`tool()` (typed-async-function →
-    JSON-schema declaration), `Terminator`/`terminator()` + `Verdict` (validating
-    terminators — accepted ends the loop, rejected feeds the feedback back as a hint),
+  - `types.py` — provider-agnostic types: `Model` (capability tier: FLAGSHIP /
+    WORKHORSE / CHEAP), `Pricing`, `Tool`/`tool()` (typed-async-function → JSON-schema
+    declaration), `Terminator`/`terminator()` + `Verdict` (validating terminators —
+    accepted ends the loop, rejected feeds the feedback back as a hint),
     `ReasoningEffort`, `StepUsage`, `ToolCall`, `TraceEvent`, `AgentResult`
     (usage/cost aggregation + `format_trace`).
   - `base.py` — `Agent` ABC. Holds the shared ReAct loop, which works entirely in
     neutral `Message`s (tool dispatch, nudging, tracing, terminator validation, usage
-    accounting), the agent-lifetime prefix cache (`cache_ttl` → lazy create, reuse
-    across `run()`s, freed by `close()`/`async with`), and defines the abstract hooks a
-    provider must implement. `run()` takes only the messages.
+    accounting), and defines the abstract hooks a provider must implement. `run()` takes
+    only the messages and does no cache I/O. Caching is explicit: `setup_cache(
+    ttl_seconds=)` / `use_cache(name)` / `clear_cache()` (also on `async with` exit).
   - `gemini.py` — `GeminiAgent(Agent)`: the reference provider, implementing the hooks
     over the Generative Language REST API plus explicit-cache helpers
     (`create_cache`/`delete_cache`).
-  - `factory.py` — `create_agent(...)` picks the provider subclass from the model enum
-    (`AnyModel` union) via a small registry.
+  - `factory.py` — `Provider` enum + `create_agent(provider=, model=, ...)` picks the
+    provider subclass via a small registry (the neutral `model` tier no longer identifies
+    the provider, so it's passed explicitly).
   - `structured.py` — `model_terminator(Model)`: build a validating terminator straight
     from a Pydantic model (fields → schema, `model_validate` → `Verdict`), with
     `.parse(result)` returning the typed instance.
@@ -57,14 +59,16 @@ dependency should be justified and, ideally, discussed before being added.
 
 ## Adding a provider
 
-Subclass `Agent` (see `base.py`) and implement the abstract hooks: `_endpoint`,
-`_apply_auth`, `_build_body` (serialize neutral `Message`s + config → provider request),
-`_parse_step` (parse a response → neutral assistant `Message` + thoughts), and
-`_parse_usage` (plus optional `_resolve_thinking_budget` and the `_*_owned_cache`
-hooks). The loop builds nudge/tool-result turns as neutral messages itself, so there are
-no `_format_tool_results`/`_nudge_message` hooks. Do **not** reimplement the ReAct loop
-— it stays in the base class so every provider shares one code path. `GeminiAgent` is the
-pattern to follow.
+Subclass `Agent` (see `base.py`), set the `models` map (each `Model` tier → concrete API
+id) plus per-tier pricing/thinking budgets, and implement the abstract hooks:
+`_endpoint`, `_apply_auth`, `_build_body` (serialize neutral `Message`s + config →
+provider request), `_parse_step` (parse a response → neutral assistant `Message` +
+thoughts), and `_parse_usage` (plus optional `_resolve_thinking_budget` and the
+`_*_owned_cache` hooks). The loop builds nudge/tool-result turns as neutral messages
+itself, so there are no `_format_tool_results`/`_nudge_message` hooks. Do **not**
+reimplement the ReAct loop — it stays in the base class so every provider shares one code
+path. Then add a `Provider` value and one `_REGISTRY` line in `factory.py`. `GeminiAgent`
+is the pattern to follow.
 
 ## Conventions
 

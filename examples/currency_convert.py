@@ -11,8 +11,9 @@ import sys
 from typing import Annotated
 
 from llmka import (
-    GeminiModel,
     Message,
+    Model,
+    Provider,
     ReasoningEffort,
     Verdict,
     create_agent,
@@ -88,15 +89,15 @@ SYSTEM_PROMPT = (
 
 async def main(query: str) -> None:
     agent = create_agent(
+        provider=Provider.GEMINI,
         api_key=os.environ["GEMINI_API_KEY"],
-        model=GeminiModel.FLASH_3_5,
+        model=Model.WORKHORSE,
         tools=[get_exchange_rate, calculate],
         terminators=[final_answer],
         system_prompt=SYSTEM_PROMPT,
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=15,
         timeout_seconds=90.0,
-        cache_ttl=None,
     )
     result = await agent.run([Message.user(query)])
     print(result.format_trace())

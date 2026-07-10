@@ -1,14 +1,13 @@
 """Raw-HTTP Gemini ReAct agent — no LangChain, no LangGraph, only httpx."""
 
 import logging
-from enum import StrEnum
 from typing import Any
 
 import httpx
 
 from .base import Agent, ParsedStep
 from .messages import Message, Text, ToolResult
-from .types import ReasoningEffort, StepUsage, ToolCall
+from .types import Model, Pricing, ReasoningEffort, StepUsage, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -16,22 +15,53 @@ _API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _CACHE_BASE = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
 
 
-class GeminiModel(StrEnum):
-    """Supported Gemini models. StrEnum so members double as the API model string."""
-
-    FLASH_3_5 = "gemini-3.5-flash"
-
-
-class GeminiAgent(Agent[GeminiModel]):
+class GeminiAgent(Agent):
     """Gemini ReAct agent over the Generative Language REST API."""
 
-    # model -> (input $/M, cached $/M, output $/M)
-    _PRICING: dict[GeminiModel, tuple[float, float, float]] = {
-        GeminiModel.FLASH_3_5: (1.50, 0.15, 3.50),
+    models = {
+        Model.FLAGSHIP: "gemini-3.1-pro-preview",
+        Model.WORKHORSE: "gemini-3.5-flash",
+        Model.CHEAP: "gemini-3.5-flash-lite",
     }
 
-    _THINKING_MAX: dict[GeminiModel, int] = {
-        GeminiModel.FLASH_3_5: 24576,
+    # USD per 1M tokens (storage is per 1M tokens per hour); Gemini has no cache-write
+    # fee, so cache_write stays 0. Rates are the text/<=200k-token tier.
+    _PRICING: dict[Model, Pricing] = {
+        Model.FLAGSHIP: Pricing(
+            input=2.00,
+            cached_input=0.20,
+            output=12.00,
+            cache_write=0.0,
+            cache_storage_per_hour=4.50,
+        ),
+        Model.WORKHORSE: Pricing(
+            input=1.50,
+            cached_input=0.15,
+            output=3.50,
+            cache_write=0.0,
+            cache_storage_per_hour=1.00,
+        ),
+        Model.CHEAP: Pricing(
+            input=0.25,
+            cached_input=0.025,
+            output=1.50,
+            cache_write=0.0,
+            cache_storage_per_hour=1.00,
+        ),
+    }
+
+    _THINKING_MAX: dict[Model, int] = {
+        Model.FLAGSHIP: 32768,
+        Model.WORKHORSE: 24576,
+        Model.CHEAP: 24576,
+    }
+
+    # Minimum prompt tokens for caching to apply. On Gemini 3.x, implicit and explicit
+    # caching share this same minimum.
+    _CACHE_MIN_TOKENS: dict[Model, int] = {
+        Model.FLAGSHIP: 4096,
+        Model.WORKHORSE: 4096,
+        Model.CHEAP: 4096,  # Flash-Lite unconfirmed; assumed the 3.x-family minimum
     }
 
     _BUDGET_MAP: dict[int, int] = {
@@ -43,7 +73,7 @@ class GeminiAgent(Agent[GeminiModel]):
     }
 
     def _endpoint(self) -> str:
-        return f"{_API_BASE}/{self.model}:generateContent"
+        return f"{_API_BASE}/{self.model_id}:generateContent"
 
     def _apply_auth(self, request_kwargs: dict) -> None:
         request_kwargs.setdefault("params", {})["key"] = self.api_key
@@ -62,12 +92,12 @@ class GeminiAgent(Agent[GeminiModel]):
     def _compute_cost(
         self, input_tokens: int, cached_tokens: int, output_tokens: int
     ) -> float:
-        in_rate, cache_rate, out_rate = self._PRICING.get(
-            self.model, self._PRICING[GeminiModel.FLASH_3_5]
-        )
+        p = self._PRICING.get(self.model, self._PRICING[Model.WORKHORSE])
         uncached = max(0, input_tokens - cached_tokens)
         return (
-            uncached * in_rate + cached_tokens * cache_rate + output_tokens * out_rate
+            uncached * p.input
+            + cached_tokens * p.cached_input
+            + output_tokens * p.output
         ) / 1_000_000
 
     def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
@@ -179,11 +209,11 @@ class GeminiAgent(Agent[GeminiModel]):
     ) -> str:
         """Upload system prompt + tools as CachedContent; return its resource name.
 
-        Minimum size: 4096 tokens for gemini-3.5-flash.
+        Minimum size: _CACHE_MIN_TOKENS[self.model] (4096 for Gemini 3.x).
         Raises httpx.HTTPStatusError on failure (including content-too-small).
         """
         body: dict[str, Any] = {
-            "model": f"models/{self.model}",
+            "model": f"models/{self.model_id}",
             "ttl": f"{ttl_seconds}s",
         }
         if system_prompt:

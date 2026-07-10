@@ -11,7 +11,6 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import Any, Self
 
 import httpx
@@ -19,6 +18,7 @@ import httpx
 from .messages import Message, Text, ToolResult
 from .types import (
     AgentResult,
+    Model,
     ReasoningEffort,
     StepUsage,
     Terminator,
@@ -31,9 +31,6 @@ from .types import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Recreate an owned cache this many seconds before its TTL, to avoid racing expiry.
-_CACHE_REFRESH_MARGIN = 10.0
 
 
 @dataclass
@@ -48,42 +45,48 @@ class ParsedStep:
     thoughts: list[str] = field(default_factory=list)
 
 
-class Agent[ModelT: StrEnum](ABC):
+class Agent(ABC):
     """Base class for raw-HTTP ReAct agents.
 
-    ``ModelT`` is each provider's model enum, so a wrong or bare model string is a
-    type error at the call site rather than a 404 at runtime. Subclasses bind it and
-    implement the abstract hooks; ``run`` and ``_react_loop`` are shared across all
-    providers. Every constructor argument is required — callers state the full
-    configuration explicitly.
+    ``model`` is a provider-neutral capability tier (`Model`); each subclass maps it to
+    a concrete API id via the ``models`` class attribute. Subclasses implement the
+    abstract hooks; ``run`` and ``_react_loop`` are shared across all providers. Every
+    constructor argument is required — callers state the full configuration explicitly.
     """
+
+    # Provider fills this: capability tier -> concrete API model id.
+    models: dict[Model, str] = {}
 
     def __init__(
         self,
         *,
         api_key: str,
-        model: ModelT,
+        model: Model,
         tools: list[Tool],
         terminators: list[Terminator],
         system_prompt: str,
         reasoning_effort: ReasoningEffort | None,
         max_steps: int,
         timeout_seconds: float,
-        cache_ttl: int | None,
     ) -> None:
         self.api_key = api_key
-        self.model: ModelT = model
+        self.model = model
+        try:
+            self.model_id = self.models[model]
+        except KeyError:
+            raise ValueError(
+                f"{type(self).__name__} has no model for tier {model}"
+            ) from None
         self.system_prompt = system_prompt
         self.tools = list(tools)
         self.terminators = list(terminators)
         self.reasoning_effort = reasoning_effort
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
-        # Agent-lifetime cache of the fixed prefix (system prompt + tools): created
-        # lazily, reused across run() calls, refreshed near expiry, freed by close().
-        self.cache_ttl = cache_ttl
+        # Prefix cache handle (system prompt + tools). Set up explicitly via
+        # setup_cache()/use_cache(); run() only references it, never creates it.
         self._cache_name: str | None = None
-        self._cache_expiry: float = 0.0
+        self._cache_owned = False
         # Terminators are exposed to the model like any other tool, but validate the
         # submission (their names end the loop only when the verdict is accepted).
         self._tool_declarations = [t.declaration for t in self.tools] + [
@@ -142,35 +145,36 @@ class Agent[ModelT: StrEnum](ABC):
         """Delete a cache created by _create_owned_cache. Default: no-op."""
         return None
 
-    async def _ensure_cache(self) -> str | None:
-        """Return the cache handle to use this run, (re)creating it near expiry.
+    async def setup_cache(self, *, ttl_seconds: int) -> str | None:
+        """Create a cache of the prefix (system prompt + tools) and use it for runs.
 
-        The cache is the agent's fixed prefix, so it is created once and reused across
-        run() calls. A failed creation (e.g. prefix below the provider minimum) backs
-        off for one TTL and runs uncached.
+        Explicit — nothing is cached until you call this. The handle is reused by every
+        run() until cleared. Returns the handle, or None if the prefix is below the
+        provider's minimum size (runs then proceed uncached).
         """
-        if self.cache_ttl is None:
-            return None
-        if time.monotonic() < self._cache_expiry:
-            return self._cache_name
         self._cache_name = await self._create_owned_cache(
-            self.system_prompt, self._tool_declarations, self.cache_ttl
+            self.system_prompt, self._tool_declarations, ttl_seconds
         )
-        self._cache_expiry = time.monotonic() + self.cache_ttl - _CACHE_REFRESH_MARGIN
+        self._cache_owned = self._cache_name is not None
         return self._cache_name
 
-    async def close(self) -> None:
-        """Delete the agent-owned cache, if any. Also runs on ``async with`` exit."""
-        if self._cache_name is not None:
+    def use_cache(self, name: str) -> None:
+        """Attach an externally-created cache handle (not deleted by clear_cache)."""
+        self._cache_name = name
+        self._cache_owned = False
+
+    async def clear_cache(self) -> None:
+        """Detach the cache; delete it only if this agent created it via setup_cache."""
+        if self._cache_owned and self._cache_name is not None:
             await self._delete_owned_cache(self._cache_name)
-            self._cache_name = None
-            self._cache_expiry = 0.0
+        self._cache_name = None
+        self._cache_owned = False
 
     async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        await self.close()
+        await self.clear_cache()
 
     async def _generate(
         self, client: httpx.AsyncClient, body: dict
@@ -350,12 +354,10 @@ class Agent[ModelT: StrEnum](ABC):
         """Run a ReAct loop over ``messages``; return the transcript + per-step usage.
 
         The full configuration — tools, system prompt, terminators, reasoning effort,
-        step budget, and caching — comes from the constructor; ``run`` takes only the
-        conversation. Caching (when ``cache_ttl`` is set) is managed at agent lifetime:
-        the prefix cache is created lazily, reused across calls, and freed by
-        ``close()`` / ``async with``.
+        step budget — comes from the constructor; ``run`` takes only the conversation
+        and does no cache I/O. It references a prefix cache only if one was set up
+        explicitly via ``setup_cache()`` / ``use_cache()``.
         """
-        cached_content = await self._ensure_cache()
         thinking_budget = self._resolve_thinking_budget(self.reasoning_effort)
 
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
@@ -367,7 +369,7 @@ class Agent[ModelT: StrEnum](ABC):
                 terminator_validators=self._terminator_validators,
                 messages=messages,
                 terminators=self._terminator_names,
-                cached_content=cached_content,
+                cached_content=self._cache_name,
                 thinking_budget=thinking_budget,
                 max_steps=self.max_steps,
             )

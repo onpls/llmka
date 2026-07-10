@@ -43,7 +43,7 @@ Define tools as typed async functions and run a provider ReAct loop:
 import asyncio
 from typing import Annotated
 
-from llmka import tool, Message, GeminiAgent, GeminiModel, ReasoningEffort
+from llmka import tool, Message, Model, GeminiAgent, ReasoningEffort
 
 @tool
 async def get_weather(city: Annotated[str, "City to look up"]) -> str:
@@ -53,14 +53,13 @@ async def get_weather(city: Annotated[str, "City to look up"]) -> str:
 async def main():
     agent = GeminiAgent(
         api_key="...",
-        model=GeminiModel.FLASH_3_5,
+        model=Model.WORKHORSE,   # FLAGSHIP | WORKHORSE | CHEAP
         tools=[get_weather],
         terminators=[],
         system_prompt="You are a helpful assistant.",
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=15,
         timeout_seconds=90.0,
-        cache_ttl=None,
     )
     result = await agent.run([Message.user("Weather in Prague?")])
     print(result.format_trace())
@@ -104,7 +103,7 @@ correction hint. `submit.parse(result)` returns the accepted, typed instance:
 
 ```python
 from pydantic import BaseModel, Field, field_validator
-from llmka import create_agent, model_terminator, Message, GeminiModel, ReasoningEffort
+from llmka import create_agent, model_terminator, Message, Model, Provider, ReasoningEffort
 
 class Contact(BaseModel):
     name: str = Field(description="Person's full name")
@@ -120,10 +119,10 @@ class Contact(BaseModel):
 
 submit = model_terminator(Contact)              # ModelTerminator[Contact]
 agent = create_agent(
-    api_key="...", model=GeminiModel.FLASH_3_5, tools=[], terminators=[submit],
+    provider=Provider.GEMINI, api_key="...", model=Model.WORKHORSE,
+    tools=[], terminators=[submit],
     system_prompt="Extract the contact and submit it.",
     reasoning_effort=ReasoningEffort.LOW, max_steps=3, timeout_seconds=90.0,
-    cache_ttl=None,
 )
 result = await agent.run([Message.user("Jane, jane@acme.io")])
 contact = submit.parse(result)                  # Contact | None, already validated
@@ -133,47 +132,54 @@ An agent with no tools and one such terminator *is* a structured-extraction call
 separate machinery. See `examples/extract_contact.py`. (Field schemas are flat; a field
 whose type is another model currently falls back to a string.)
 
-### `create_agent`: pick the provider from the model
+### Model tiers and `create_agent`
 
-`create_agent` selects the provider subclass from the model enum, so you don't import a
-concrete agent class:
+`model` is a provider-neutral **capability tier** — `Model.FLAGSHIP` (smartest),
+`Model.WORKHORSE` (balanced default), or `Model.CHEAP` (fastest/cheapest). Each provider
+maps it to a concrete model id internally, so switching providers or models is a
+one-token change. For Gemini: `FLAGSHIP` → `gemini-3.1-pro-preview`, `WORKHORSE` →
+`gemini-3.5-flash`, `CHEAP` → `gemini-3.5-flash-lite`.
+
+`create_agent` picks the provider (the tier alone doesn't identify it) so you don't
+import a concrete agent class:
 
 ```python
-from llmka import create_agent, GeminiModel, ReasoningEffort
+from llmka import create_agent, Provider, Model, ReasoningEffort
 
 agent = create_agent(
+    provider=Provider.GEMINI,
     api_key="...",
-    model=GeminiModel.FLASH_3_5,
+    model=Model.WORKHORSE,
     tools=[get_weather],
     terminators=[],
     system_prompt="You are a helpful assistant.",
     reasoning_effort=ReasoningEffort.LOW,
     max_steps=15,
     timeout_seconds=90.0,
-    cache_ttl=None,
 )
 ```
 
 ### Caching
 
-Caching is agent-level, not per call. Pass `cache_ttl=<seconds>` to the constructor and
-the agent caches its fixed prefix (system prompt + tools) once, reuses it across every
-`run()`, and refreshes it near expiry — so the cost only pays off across many calls.
-`cache_ttl=None` disables explicit caching (Gemini's implicit prefix caching still
-applies for free, and is reflected in `cache_rate`/cost).
-
-Because the cache persists across calls, free it explicitly — use the agent as an async
-context manager (or call `await agent.close()`):
+Caching is explicit — `run()` never writes a cache on its own. Call `setup_cache()` to
+cache the agent's fixed prefix (system prompt + tools) once; every subsequent `run()`
+references it, so the write cost amortizes across many calls:
 
 ```python
-async with create_agent(..., cache_ttl=300) as agent:
+async with create_agent(...) as agent:
+    await agent.setup_cache(ttl_seconds=600)   # write once
     for q in queries:
-        await agent.run([Message.user(q)])   # all reuse one cache
-# cache deleted on exit
+        await agent.run([Message.user(q)])     # all reuse the cache
+# clear_cache() runs on exit (deletes the cache this agent created)
 ```
 
-Small prefixes below the provider minimum (4096 tokens for gemini-3.5-flash) can't be
-cached; the agent logs and runs uncached.
+- `setup_cache(ttl_seconds=...)` returns the handle, or `None` if the prefix is below the
+  provider minimum (4096 tokens for Gemini 3.x) — the runs then proceed uncached.
+- `use_cache(name)` attaches an externally-created handle so **one cache can back many
+  agents** (e.g. per-request agents with the same prefix); `clear_cache()` won't delete a
+  cache it didn't create.
+- Without a cache, Gemini's implicit prefix caching still applies for free and shows up in
+  `cache_rate`/cost.
 
 ## Adding a provider
 
@@ -182,9 +188,10 @@ The ReAct loop lives once in the `Agent` base class and works entirely in neutra
 the parts that differ — endpoint/auth, and the two translation hooks: `_build_body`
 (**serialize** neutral messages + config into the provider's request) and `_parse_step`
 (**parse** a response back into a neutral assistant message). It never touches the loop,
-tracing, or usage accounting. `GeminiAgent` is the reference implementation. To make it
-reachable from `create_agent`, add its model enum to `AnyModel` and one line to
-`_REGISTRY` in `factory.py`.
+tracing, or usage accounting. It also sets a `models` map (each `Model` tier → concrete
+id) plus per-tier pricing and thinking budgets. `GeminiAgent` is the reference
+implementation. To make it reachable from `create_agent`, add a `Provider` enum value and
+one line to `_REGISTRY` in `factory.py`.
 
 Because messages are neutral, each provider maps them to its own literals — e.g. Gemini
 serializes an assistant turn to `role: "model"` with `functionCall` parts and tool

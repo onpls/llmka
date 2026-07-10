@@ -14,7 +14,14 @@ import sys
 
 from pydantic import BaseModel, Field, field_validator
 
-from llmka import GeminiModel, Message, ReasoningEffort, create_agent, model_terminator
+from llmka import (
+    Message,
+    Model,
+    Provider,
+    ReasoningEffort,
+    create_agent,
+    model_terminator,
+)
 
 
 class Contact(BaseModel):
@@ -35,15 +42,15 @@ submit = model_terminator(Contact)
 
 async def main(text: str) -> None:
     agent = create_agent(
+        provider=Provider.GEMINI,
         api_key=os.environ["GEMINI_API_KEY"],
-        model=GeminiModel.FLASH_3_5,
+        model=Model.WORKHORSE,
         tools=[],
         terminators=[submit],
         system_prompt="Extract the contact from the user's text and submit it.",
         reasoning_effort=ReasoningEffort.LOW,
         max_steps=3,
         timeout_seconds=90.0,
-        cache_ttl=None,
     )
     result = await agent.run([Message.user(text)])
 

@@ -8,11 +8,19 @@ import types
 import typing
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .messages import Message
+
+
+class Model(StrEnum):
+    """Provider-neutral capability tier; each provider maps it to a concrete id."""
+
+    FLAGSHIP = "flagship"
+    WORKHORSE = "workhorse"
+    CHEAP = "cheap"
 
 
 class ReasoningEffort(IntEnum):
@@ -160,6 +168,22 @@ def terminator(fn: Callable) -> Terminator:
     """
     declaration, invoke = _declaration_and_invoker(fn)
     return Terminator(declaration=declaration, validate=invoke)
+
+
+@dataclass(frozen=True)
+class Pricing:
+    """Per-1M-token USD rates for a model.
+
+    ``cache_write`` is the one-time cost to write a token into an explicit cache (0 on
+    Gemini, which bills no write fee); ``cache_storage_per_hour`` is the hourly cost to
+    hold a cached token. Both are per 1M tokens.
+    """
+
+    input: float
+    cached_input: float  # cached-read rate
+    output: float
+    cache_write: float = 0.0
+    cache_storage_per_hour: float = 0.0
 
 
 @dataclass
