@@ -1,9 +1,8 @@
-"""Tools and terminators: typed async functions → JSON declarations + invokers.
+"""Tools and terminators built from typed async functions.
 
-`tool` and `terminator` share one builder (`_declaration_and_invoker`): type hints
-become the parameter schema, the docstring becomes the description. A tool's function
-returns a str result; a terminator's returns a `Verdict` that the ReAct loop uses to
-decide whether to end.
+`tool` and `terminator` share one builder: type hints become the parameter schema and
+the docstring becomes the description. A tool's function returns a str result; a
+terminator's returns a `Verdict` that tells the loop whether to stop.
 """
 
 import inspect
@@ -25,8 +24,8 @@ class Tool:
 class Verdict:
     """A terminator's ruling on a submission.
 
-    accepted ends the loop; on rejection, feedback is shown to the model as the tool
-    result so it can correct and resubmit.
+    When accepted, the loop ends. When rejected, ``feedback`` is shown to the model as
+    the tool result so it can fix the answer and resubmit.
     """
 
     accepted: bool
@@ -55,7 +54,7 @@ def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
                 description = extra
                 break
 
-    # Detect T | None (handles both typing.Union and Python 3.10+ X|Y syntax)
+    # Detect T | None (both typing.Union and the X | Y syntax)
     is_optional = False
     origin = typing.get_origin(tp)
     if (
@@ -86,11 +85,10 @@ def _annotation_to_schema(tp) -> tuple[dict, bool, str | None]:
 
 
 def _declaration_and_invoker(fn: Callable) -> tuple[dict, Callable]:
-    """Build a function's JSON declaration and an args-dict → call invoker.
+    """Build ``fn``'s JSON declaration and an invoker that calls it from an args dict.
 
-    Docstring → description.
-    Annotated[T, "desc"] → per-parameter description in JSON schema.
-    T | None or a default value → not required in schema.
+    Docstring → description. Annotated[T, "desc"] → per-parameter description.
+    A ``T | None`` type or a default value makes the parameter optional.
 
     The invoker returns whatever ``fn`` returns (a str for tools, a Verdict for
     terminators), so `tool` and `terminator` share this builder.
@@ -144,8 +142,8 @@ def tool(fn: Callable) -> Tool:
 def terminator(fn: Callable) -> Terminator:
     """Create a Terminator from a typed async function returning a Verdict.
 
-    Like `tool`, but the function validates the model's submission: it returns a
-    Verdict, and the ReAct loop ends only when one is accepted.
+    Like `tool`, but the function checks the model's submission: it returns a Verdict,
+    and the loop ends only when one is accepted.
     """
     declaration, invoke = _declaration_and_invoker(fn)
     return Terminator(declaration=declaration, validate=invoke)

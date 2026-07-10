@@ -1,33 +1,30 @@
-"""Run outputs and accounting: usage, cost, trace, and the aggregated AgentResult."""
-
-from __future__ import annotations
+"""Run results: token usage, cost, trace, and the aggregated AgentResult."""
 
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from .messages import Message
+from .messages import Message, Text
 
 
 class CacheExpiredError(Exception):
-    """Raised by run() when the cache set up via setup_cache has passed its TTL.
+    """Raised by run() when a cache from setup_cache has passed its TTL.
 
-    Catch it to re-run setup_cache() (or drop the cache) before retrying.
+    Catch it, call setup_cache() again (or drop the cache), and retry.
     """
 
 
 @dataclass
 class CacheSetup:
-    """Outcome of ``Agent.setup_cache``.
+    """What ``Agent.setup_cache`` returns.
 
     ``tokens`` is the prefix (system prompt + tools) token count; ``min_tokens`` is the
     provider's cache minimum. ``name`` is the cache handle if one was created, else None
-    (e.g. the prefix was below the minimum — ``cached`` is then False).
+    (for example the prefix was too small — then ``cached`` is False).
 
-    Cost estimate for a created cache: ``write_cost_usd`` is the one-time write (0 on
-    Gemini) and ``storage_cost_usd`` is storage for the full ``ttl_seconds`` — billed
-    whether or not the cache is read. ``cost_usd`` sums them. All zero when uncached.
+    For a created cache, ``write_cost_usd`` is the one-time write (0 on Gemini) and
+    ``storage_cost_usd`` is storage for the whole ``ttl_seconds``, charged whether or
+    not the cache is read. ``cost_usd`` is their sum. All zero when nothing was cached.
     """
 
     tokens: int
@@ -50,9 +47,9 @@ class CacheSetup:
 class Pricing:
     """Per-1M-token USD rates for a model.
 
-    ``cache_write`` is the one-time cost to write a token into an explicit cache (0 on
-    Gemini, which bills no write fee); ``cache_storage_per_hour`` is the hourly cost to
-    hold a cached token. Both are per 1M tokens.
+    ``cache_write`` is the one-time cost to write a token into a cache (0 on Gemini,
+    which has no write fee); ``cache_storage_per_hour`` is the hourly cost to keep a
+    token cached. Both are per 1M tokens.
     """
 
     input: float
@@ -75,8 +72,8 @@ class Pricing:
     def cache_setup_cost(self, tokens: int, ttl_seconds: int) -> tuple[float, float]:
         """(write_cost, storage_cost) for caching ``tokens`` for ``ttl_seconds``.
 
-        Storage is billed for the full TTL (not actual usage), so this is the total
-        cost the moment the cache is created.
+        Storage is charged for the whole TTL up front, so this is the full cost the
+        moment the cache is created.
         """
         write = self.cache_write * tokens / 1_000_000
         storage = self.cache_storage_per_hour * tokens / 1_000_000 * ttl_seconds / 3600
@@ -147,8 +144,6 @@ class AgentResult:
     @property
     def answer_text(self) -> str:
         """The latest assistant text in the transcript, or '' if there is none."""
-        from .messages import Text
-
         for msg in reversed(self.contents):
             if msg.role == "assistant":
                 texts = [p.text for p in msg.parts if isinstance(p, Text)]

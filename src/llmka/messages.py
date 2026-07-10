@@ -1,19 +1,17 @@
-"""Neutral message IR for the chain passed to ``Agent.run``.
+"""Neutral message format for the chain passed to ``Agent.run``.
 
 Messages are provider-independent: each `Agent` serializes them to its own wire format
-(`_build_body`) and parses responses back into them (`_parse_step`). This is the seam
-that lets Gemini and (soon) GPT share one loop — they use different literals
-(`"model"` vs `"assistant"`, `functionResponse` parts vs `role:"tool"`), but the loop
-only ever sees `Message`s. Construct turns with `Message.user(...)` /
-`Message.assistant(...)`.
+(`_build_body`) and parses responses back into them (`_parse_step`). This is what lets
+Gemini and (later) GPT share one loop — they use different names on the wire (`"model"`
+vs `"assistant"`, `functionResponse` parts vs `role: "tool"`), but the loop only ever
+sees `Message`s. Build turns with `Message.user(...)` / `Message.assistant(...)`.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, Self
 
-from .results import ToolCall
+if TYPE_CHECKING:
+    from .results import ToolCall
 
 
 @dataclass
@@ -40,11 +38,11 @@ type Role = Literal["user", "assistant", "tool"]
 class Message:
     """One conversation turn: a role and its content parts.
 
-    ``raw`` is the provider-native form of this turn, set when a provider parses a
-    response and replayed verbatim when it serializes the transcript. It preserves
-    opaque round-trip data the neutral parts don't model (e.g. Gemini thought
-    signatures, which the API requires echoed back). None for user-constructed turns;
-    only meaningful to the provider that produced it.
+    ``raw`` is the provider's own form of this turn, saved when a provider parses a
+    response and replayed exactly when it serializes the transcript. It keeps data the
+    neutral parts don't model (e.g. Gemini thought signatures, which the API needs
+    echoed back). None for turns you build yourself; only meaningful to the provider
+    that made it.
     """
 
     role: Role
@@ -52,11 +50,11 @@ class Message:
     raw: dict | None = field(default=None, compare=False, repr=False)
 
     @classmethod
-    def user(cls, text: str) -> Message:
+    def user(cls, text: str) -> Self:
         """A user turn carrying text."""
         return cls("user", [Text(text)])
 
     @classmethod
-    def assistant(cls, text: str) -> Message:
-        """An assistant turn carrying text (few-shot examples or resumed chats)."""
+    def assistant(cls, text: str) -> Self:
+        """An assistant turn carrying text (for few-shot examples or resumed chats)."""
         return cls("assistant", [Text(text)])

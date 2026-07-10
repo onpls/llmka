@@ -1,9 +1,8 @@
-"""Abstract base for raw-HTTP, framework-free ReAct agents.
+"""Base class for raw-HTTP ReAct agents.
 
-The ReAct loop is provider-agnostic and lives here as a concrete method. Each
-provider subclass implements only the narrow hooks that actually differ:
-endpoint/auth, request-body shape, response parsing, and tool-result formatting.
-No LangChain, no LangGraph — only httpx.
+The ReAct loop lives here and is shared by every provider. A subclass only fills in
+what differs: the endpoint, auth, request body, and response parsing. No LangChain or
+LangGraph — just httpx.
 """
 
 import asyncio
@@ -39,10 +38,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ParsedStep:
-    """Provider-neutral view of one model response.
+    """One model response, in neutral form.
 
-    ``message`` is the assistant turn (text + any tool calls) to append to the
-    transcript; ``thoughts`` is reasoning text surfaced only in the trace.
+    ``message`` is the assistant turn (text and any tool calls) to add to the
+    transcript; ``thoughts`` is reasoning text shown only in the trace.
     """
 
     message: Message
@@ -51,10 +50,10 @@ class ParsedStep:
 
 @dataclass
 class _StepOutcome:
-    """Result of dispatching one step's tool calls.
+    """What one step's tool calls produced.
 
-    ``tool_message`` is the tool turn to append; ``accepted_name`` is the terminator
-    that accepted the submission (ends the loop) or None.
+    ``tool_message`` is the tool turn to add to the transcript; ``accepted_name`` is
+    the terminator that accepted (which ends the loop), or None.
     """
 
     tool_message: Message
@@ -66,13 +65,12 @@ class _StepOutcome:
 class Agent(ABC):
     """Base class for raw-HTTP ReAct agents.
 
-    ``model`` is a provider-neutral capability tier (`Model`); each subclass maps it to
-    a concrete API id via the ``models`` class attribute. Subclasses implement the
-    abstract hooks; ``run`` and ``_react_loop`` are shared across all providers. Every
-    constructor argument is required — callers state the full configuration explicitly.
+    ``model`` is a capability tier (`Model`); each subclass maps it to a real API id via
+    the ``models`` attribute. Subclasses fill in the abstract hooks; ``run`` and the
+    loop are shared. Every constructor argument is required — you pass the full config.
     """
 
-    # Provider fills this: capability tier -> concrete API model id.
+    # Provider fills this: tier -> real API model id.
     models: dict[Model, str] = {}
 
     def __init__(
@@ -97,23 +95,22 @@ class Agent(ABC):
                 f"{type(self).__name__} has no model for tier {model}"
             ) from None
         self.system_prompt = system_prompt
-        # Fixed starting messages, prepended to every run. When a cache is set up they
-        # are baked into the cached prefix (so not re-sent); otherwise prepended inline.
+        # Fixed messages added to the start of every run. If a cache is set up they go
+        # into the cache (not re-sent each run); otherwise they're added inline.
         self.prefix_messages = list(prefix_messages)
         self.tools = list(tools)
         self.terminators = list(terminators)
         self.reasoning_effort = reasoning_effort
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
-        # Prefix cache handle (system prompt + tools). Set up explicitly via
-        # setup_cache()/use_cache(); run() only references it, never creates it. The
-        # cache auto-expires at its TTL, so there's no teardown step. _cache_expiry is
-        # the monotonic deadline for an owned cache (None when unknown/uncached); run()
-        # raises CacheExpiredError past it.
+        # Prefix cache handle. Created only by setup_cache()/use_cache(); run() just
+        # reads it. The cache expires on its own at the TTL, so there's nothing to tear
+        # down. _cache_expiry is when a cache we own expires (None if unknown); past it,
+        # run() raises CacheExpiredError.
         self._cache_name: str | None = None
         self._cache_expiry: float | None = None
-        # Terminators are exposed to the model like any other tool, but validate the
-        # submission (their names end the loop only when the verdict is accepted).
+        # Terminators look like tools to the model, but they validate the submission —
+        # their name ends the loop only when the verdict is accepted.
         self._tool_declarations = [t.declaration for t in self.tools] + [
             t.declaration for t in self.terminators
         ]
@@ -125,11 +122,11 @@ class Agent(ABC):
 
     @abstractmethod
     def _endpoint(self) -> str:
-        """Full URL for the generate call (may depend on self.model)."""
+        """Full URL for the generate call."""
 
     @abstractmethod
     def _apply_auth(self, request_kwargs: dict) -> None:
-        """Mutate httpx request kwargs (params/headers) to carry credentials."""
+        """Add credentials (params or headers) to the httpx request kwargs."""
 
     @abstractmethod
     def _build_body(
@@ -143,18 +140,18 @@ class Agent(ABC):
         thinking_budget: int | None,
         allowed_tools: frozenset[str] | None,
     ) -> dict[str, Any]:
-        """Serialize the neutral messages + config into the provider request body."""
+        """Turn the neutral messages and config into the provider request body."""
 
     @abstractmethod
     def _parse_step(self, data: dict) -> ParsedStep:
-        """Parse a response into a neutral assistant message + thoughts."""
+        """Turn a response into a neutral assistant message plus thoughts."""
 
     @abstractmethod
     def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
-        """Extract token usage / cost from a response."""
+        """Read token usage and cost from a response."""
 
     def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
-        """Map a ReasoningEffort to a provider thinking budget. Default: unsupported."""
+        """Map a ReasoningEffort to a thinking budget. Default: not supported."""
         return None
 
     async def _create_owned_cache(
@@ -164,24 +161,24 @@ class Agent(ABC):
         prefix_messages: list[Message],
         ttl_seconds: int,
     ) -> tuple[str, int]:
-        """Create a provider cache of the prefix; return (handle, cached token count).
+        """Cache the prefix; return (handle, token count).
 
         The prefix is the system prompt + tools + ``prefix_messages``. Raises
-        httpx.HTTPStatusError if it is too small (or on other errors); setup_cache
-        handles that. Default: unsupported.
+        httpx.HTTPStatusError if the prefix is too small (or on other errors);
+        setup_cache handles that. Default: not supported.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support caching")
 
     async def count_tokens(self, messages: list[Message] | None = None) -> int:
-        """Count tokens for the prefix (system prompt + tools) + optional messages.
+        """Count tokens for the prefix (system prompt + tools) plus any messages.
 
-        Default: unsupported. Providers implement it (Gemini via its countTokens
+        Default: not supported. Providers add it (Gemini uses its countTokens
         endpoint); some may only estimate.
         """
         raise NotImplementedError(f"{type(self).__name__} cannot count tokens")
 
     def _cache_min_tokens(self) -> int:
-        """Provider minimum prompt tokens for caching. Default: 0 (no minimum)."""
+        """Smallest prefix that can be cached. Default: 0 (no minimum)."""
         return 0
 
     def _pricing(self) -> Pricing | None:
@@ -189,18 +186,17 @@ class Agent(ABC):
         return None
 
     async def setup_cache(self, *, ttl_seconds: int) -> CacheSetup:
-        """Create a cache of the prefix (system prompt + tools) and use it for runs.
+        """Cache the prefix (system prompt + tools + prefix_messages) for reuse in runs.
 
-        Explicit — nothing is cached until you call this. Tries to create the cache; the
-        create response carries the prefix token count, so no extra call is needed on
-        success. If the create is rejected (usually the prefix is below the provider
-        minimum) it falls back to count_tokens() to report the count and runs uncached.
-        Returns a `CacheSetup` either way; a created handle is reused by every run().
+        Nothing is cached until you call this. It tries to create the cache; the reply
+        carries the token count, so on success there's no extra call. If the create is
+        rejected (usually the prefix is below the provider minimum), it falls back to
+        count_tokens() to report the size and runs without a cache. Returns a
+        `CacheSetup` either way; the handle is reused by every run().
 
-        Billing note: storage is charged for the full ``ttl_seconds`` (Gemini bills the
-        TTL you set, not actual time, and deleting early does not reduce it), so pick a
-        TTL that matches how long you'll use the cache. The cache auto-expires at TTL;
-        there is no teardown.
+        Billing: storage is charged for the whole ``ttl_seconds`` up front (Gemini bills
+        the TTL you set, and deleting early doesn't refund it), so pick a TTL that fits
+        how long you'll use the cache. It expires on its own — there's no teardown.
         """
         min_tokens = self._cache_min_tokens()
         try:
@@ -251,9 +247,9 @@ class Agent(ABC):
         )
 
     def use_cache(self, name: str) -> None:
-        """Attach an externally-created cache handle for run() to reference.
+        """Use a cache someone else created, by handle.
 
-        Its TTL is unknown here, so run() does not check it for expiry.
+        We don't know its TTL, so run() won't check it for expiry.
         """
         self._cache_name = name
         self._cache_expiry = None
@@ -266,10 +262,10 @@ class Agent(ABC):
         json: dict | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> httpx.Response:
-        """Send one authed HTTP request, retrying 5xx and surfacing the error body.
+        """Make one authenticated request, retrying on 5xx and raising the error body.
 
-        Pass ``client`` to reuse an open connection (the ReAct loop does this across
-        steps); otherwise a short-lived client is opened and closed for this call.
+        Pass ``client`` to reuse an open connection (the loop does this across steps);
+        otherwise a short-lived client is opened and closed here.
         """
         kwargs: dict = {} if json is None else {"json": json}
         self._apply_auth(kwargs)
@@ -283,7 +279,7 @@ class Agent(ABC):
                 await asyncio.sleep(2 ** (retry - 1))  # backoff 1s then 2s
                 resp = await client.request(method, url, **kwargs)
             if resp.is_error:
-                # Surface the provider's error body — a bare status hides the reason.
+                # Include the response body — a bare status code hides the reason.
                 raise httpx.HTTPStatusError(
                     f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
                     request=resp.request,
@@ -311,7 +307,7 @@ class Agent(ABC):
                 else f"Unknown tool: {name}"
             )
         except Exception as exc:
-            # A raising tool must not kill the loop — feed the error back to the model.
+            # Don't let a raising tool kill the loop — send the error back to the model.
             logger.warning("%s: tool %r raised: %s", type(self).__name__, name, exc)
             return f"Error: {exc}"
 
@@ -321,7 +317,7 @@ class Agent(ABC):
         try:
             return await validators[name](args)
         except Exception as exc:
-            # A crashing validator rejects — surface the error as a hint.
+            # A crashing validator rejects; send the error back as a hint.
             logger.warning(
                 "%s: terminator %r raised: %s", type(self).__name__, name, exc
             )
@@ -357,11 +353,11 @@ class Agent(ABC):
         tool_handlers: dict[str, ToolHandler],
         terminator_validators: dict[str, TerminatorHandler],
     ) -> _StepOutcome:
-        """Dispatch a step's calls into a tool turn + trace, flagging any acceptance.
+        """Run a step's calls, build the tool turn and trace, and flag any acceptance.
 
-        A terminator yields a Verdict; its feedback becomes the transcript result and,
-        when accepted, names the loop's end. Regular tools yield their str result.
-        Rejections do not end the loop — the hint is in the transcript for next step.
+        A terminator returns a Verdict: its feedback becomes the tool result, and an
+        accepted one ends the loop. Regular tools return their str result. A rejection
+        doesn't end the loop — the hint is in the transcript, so the model retries next.
         """
         outcomes = await self._dispatch(calls, tool_handlers, terminator_validators)
         result_texts: list[str] = []
@@ -478,15 +474,15 @@ class Agent(ABC):
         )
 
     async def run(self, messages: list[Message]) -> AgentResult:
-        """Run a ReAct loop over ``messages``; return the transcript + per-step usage.
+        """Run the ReAct loop over ``messages``; return the transcript and usage.
 
-        The full configuration — tools, system prompt, terminators, reasoning effort,
-        step budget — comes from the constructor; ``run`` takes only the conversation
-        and does no cache I/O. It references a prefix cache only if one was set up
-        explicitly via ``setup_cache()`` / ``use_cache()``.
+        Everything else — tools, system prompt, terminators, reasoning effort, step
+        budget — comes from the constructor. ``run`` takes only the conversation and
+        does no cache I/O; it uses a prefix cache only if one was set up with
+        ``setup_cache()`` or ``use_cache()``.
 
-        Raises ``CacheExpiredError`` if a cache set up via ``setup_cache`` has passed
-        its TTL — call ``setup_cache`` again (or drop the cache) and retry.
+        Raises ``CacheExpiredError`` if a ``setup_cache`` cache passed its TTL. Call
+        ``setup_cache`` again (or drop the cache) and retry.
         """
         if (
             self._cache_name is not None
@@ -497,8 +493,8 @@ class Agent(ABC):
                 f"cache {self._cache_name} passed its TTL; call setup_cache() again"
             )
 
-        # The fixed prefix messages are baked into the cache when one is active;
-        # otherwise they are prepended inline so the model still sees them.
+        # When a cache is active the prefix is already in it; otherwise add it inline
+        # so the model still sees it.
         if self._cache_name is None:
             messages = [*self.prefix_messages, *messages]
 

@@ -1,9 +1,9 @@
-"""Build a validating terminator directly from a Pydantic model.
+"""Build a validating terminator from a Pydantic model.
 
-``model_terminator(Model)`` turns a Pydantic model into a terminator: the fields (and
-their ``Field(description=...)``) become the tool schema the model fills, and each
-submission is validated with ``Model.model_validate``. A ``ValidationError`` is fed back
-as the correction hint; ``.parse(result)`` returns the accepted, validated instance.
+``model_terminator(Model)`` turns a model into a terminator: the fields (and their
+``Field(description=...)``) become the tool schema, and each submission is checked with
+``Model.model_validate``. A ``ValidationError`` is sent back as the hint;
+``.parse(result)`` returns the accepted, validated instance.
 """
 
 from dataclasses import dataclass
@@ -15,7 +15,7 @@ from .tools import Terminator, Verdict, _annotation_to_schema
 
 
 def _params_schema(model: type[BaseModel]) -> dict:
-    """Provider-friendly parameters schema from a model's fields (via the builder)."""
+    """Build the parameters schema from a model's fields."""
     properties: dict = {}
     required: list[str] = []
     for name, field in model.model_fields.items():
@@ -56,10 +56,10 @@ def model_terminator[M: BaseModel](
 ) -> ModelTerminator[M]:
     """Create a validating terminator from a Pydantic model.
 
-    Field types and ``Field(description=...)`` define the tool schema; the terminator
-    validates each submission with ``model.model_validate`` and returns the pydantic
-    error JSON as the correction hint on failure. Defaults: ``name`` is the model class
-    name, ``description`` is its docstring.
+    Field types and ``Field(description=...)`` define the tool schema. Each
+    submission is checked with ``model.model_validate``; on failure the pydantic
+    error JSON is sent back as the hint. By default ``name`` is the model class
+    name and ``description`` is its docstring.
     """
     tool_name = name or model.__name__
     doc = (description or model.__doc__ or f"Submit a {model.__name__}.").strip()

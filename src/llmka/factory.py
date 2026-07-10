@@ -1,9 +1,9 @@
-"""Single entry point that picks a provider subclass from the ``provider`` enum.
+"""One entry point that picks the provider subclass from the ``provider`` enum.
 
-``create_agent`` keeps callers from importing a concrete provider class: it selects the
-agent class from the passed ``provider`` and forwards the configuration (a neutral model
-tier plus the rest). The concrete provider classes remain the precise core — this is an
-additive convenience layer over a small registry.
+``create_agent`` saves callers from importing a provider class directly: it looks up the
+agent class for ``provider`` and forwards the config (a model tier plus the rest). The
+provider classes are still the real core; this is a thin convenience layer over a small
+registry.
 """
 
 from enum import StrEnum
@@ -16,7 +16,7 @@ from .types import Model, ReasoningEffort
 
 
 class Provider(StrEnum):
-    """Which provider backs the agent. The model is a neutral tier (`Model`)."""
+    """Which provider backs the agent. The model tier (`Model`) is passed separately."""
 
     GEMINI = "gemini"
 
@@ -42,8 +42,8 @@ def create_agent(
 ) -> Agent:
     """Build the agent for ``provider`` at the ``model`` tier, forwarding the rest.
 
-    The provider subclass is chosen from ``provider``; it maps the neutral ``model``
-    tier to a concrete model id. All arguments are required.
+    The provider subclass is chosen from ``provider`` and maps the ``model`` tier to a
+    real model id. All arguments are required.
     """
     try:
         cls = _REGISTRY[provider]

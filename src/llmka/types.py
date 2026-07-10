@@ -7,7 +7,7 @@ from enum import IntEnum, StrEnum
 
 
 class Model(StrEnum):
-    """Provider-neutral capability tier; each provider maps it to a concrete id."""
+    """A capability tier; each provider maps it to a real model id."""
 
     FLAGSHIP = "flagship"
     WORKHORSE = "workhorse"

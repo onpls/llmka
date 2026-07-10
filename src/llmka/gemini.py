@@ -1,4 +1,4 @@
-"""Raw-HTTP Gemini ReAct agent — no LangChain, no LangGraph, only httpx."""
+"""Gemini ReAct agent over the Generative Language REST API, using httpx directly."""
 
 import logging
 from dataclasses import dataclass
@@ -17,10 +17,10 @@ _CACHE_BASE = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
 
 @dataclass(frozen=True)
 class _ModelSpec:
-    """Everything Gemini needs to know about one capability tier.
+    """Everything Gemini needs for one capability tier.
 
-    One entry per tier keeps the concrete id, pricing, thinking cap, and cache minimum
-    aligned — they can't drift the way separate parallel dicts could.
+    One entry per tier keeps the id, pricing, thinking cap, and cache minimum together,
+    so they can't fall out of sync the way separate dicts could.
     """
 
     id: str
@@ -29,9 +29,9 @@ class _ModelSpec:
     cache_min_tokens: int = 4096
 
 
-# Pricing is USD per 1M tokens (storage is per 1M tokens per hour), text/<=200k tier;
-# Gemini has no cache-write fee, so cache_write stays 0. On Gemini 3.x, implicit and
-# explicit caching share the 4096-token minimum (Flash-Lite unconfirmed, assumed same).
+# Pricing is USD per 1M tokens (storage per 1M tokens per hour), for the text tier up to
+# 200k tokens. Gemini has no cache-write fee, so cache_write is 0. On Gemini 3.x,
+# implicit and explicit caching share the 4096-token minimum (assumed for Flash-Lite).
 _SPECS: dict[Model, _ModelSpec] = {
     Model.FLAGSHIP: _ModelSpec(
         "gemini-3.1-pro-preview",
@@ -94,13 +94,13 @@ class GeminiAgent(Agent):
         )
 
     def _to_content(self, msg: Message) -> dict:
-        """Serialize one neutral Message to a Gemini `content` dict."""
+        """Turn one neutral Message into a Gemini `content` dict."""
         if msg.raw is not None:
-            # Replay a parsed turn verbatim — preserves thoughtSignature on functionCall
-            # parts, which Gemini requires echoed back when thinking is enabled.
+            # Replay a parsed turn exactly. This keeps the thoughtSignature on
+            # functionCall parts, which Gemini needs echoed back when thinking is on.
             return msg.raw
         if msg.role == "tool":
-            # Gemini folds tool results into a user turn as functionResponse parts.
+            # Gemini puts tool results in a user turn as functionResponse parts.
             parts = [
                 {
                     "functionResponse": {
@@ -146,8 +146,8 @@ class GeminiAgent(Agent):
                 body["tools"] = [{"function_declarations": tool_declarations}]
 
         if allowed_tools is not None and not cached_content:
-            # With cachedContent the nudge text alone guides the model — Gemini rejects
-            # tool_config (even mode=ANY) when cachedContent is active on some models.
+            # With cachedContent, the nudge text alone steers the model — some Gemini
+            # models reject tool_config (even mode=ANY) while cachedContent is active.
             body["tool_config"] = {
                 "function_calling_config": {
                     "mode": "ANY",
@@ -175,7 +175,7 @@ class GeminiAgent(Agent):
                 parts.append(ToolCall(name=fc["name"], args=fc.get("args", {})))
             elif "text" in p and not p.get("thought"):
                 parts.append(Text(p["text"]))
-        # Keep the native turn so serialization can replay it (thought signatures).
+        # Keep the raw turn so we can replay it later (for thought signatures).
         return ParsedStep(
             message=Message("assistant", parts, raw=content), thoughts=thoughts
         )
@@ -190,8 +190,8 @@ class GeminiAgent(Agent):
     ) -> tuple[str, int]:
         """Cache the system prompt + tools (+ contents); return (name, token count).
 
-        Minimum size: self._spec.cache_min_tokens (4096 for Gemini 3.x).
-        Raises httpx.HTTPStatusError on failure (including content-too-small).
+        The prefix must be at least self._spec.cache_min_tokens (4096 on Gemini 3.x).
+        Raises httpx.HTTPStatusError on failure (including a too-small prefix).
         """
         body: dict[str, Any] = {
             "model": f"models/{self.model_id}",
@@ -225,11 +225,11 @@ class GeminiAgent(Agent):
         return self._spec.pricing
 
     async def count_tokens(self, messages: list[Message] | None = None) -> int:
-        """Exact token count for the prefix (system prompt + tools) + optional messages.
+        """Exact token count for the prefix (system prompt + tools) plus any messages.
 
-        Uses Gemini's free countTokens endpoint. countTokens requires non-empty
-        contents, so with no messages the system prompt is counted as a lone content
-        (≈ the cached prefix plus tools).
+        Uses Gemini's free countTokens endpoint. It needs non-empty contents, so with
+        no messages the system prompt is sent as one content (about the cached prefix
+        plus tools).
         """
         contents = [self._to_content(m) for m in (messages or [])]
         request: dict[str, Any] = {"model": f"models/{self.model_id}"}
@@ -260,8 +260,8 @@ class GeminiAgent(Agent):
         prefix_messages: list[Message],
         ttl_seconds: int,
     ) -> tuple[str, int]:
-        # Let httpx.HTTPStatusError (e.g. too-small prefix) propagate; setup_cache
-        # handles it by reporting the token count and running uncached.
+        # Let httpx.HTTPStatusError (e.g. a too-small prefix) propagate; setup_cache
+        # handles it by reporting the token count and running without a cache.
         return await self.create_cache(
             system_prompt=system_prompt,
             tool_declarations=tool_declarations,
