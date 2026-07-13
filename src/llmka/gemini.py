@@ -44,7 +44,7 @@ _SPECS: dict[Model, _ModelSpec] = {
         thinking_max=24576,
     ),
     Model.CHEAP: _ModelSpec(
-        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         Pricing(0.25, 0.025, 1.50, cache_storage_per_hour=1.00),
         thinking_max=24576,
     ),

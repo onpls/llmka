@@ -33,7 +33,7 @@ def test_each_tier_resolves_its_id():
     assert (
         _agent(Model.CHEAP)
         ._endpoint()
-        .endswith("/gemini-3.5-flash-lite:generateContent")
+        .endswith("/gemini-3.1-flash-lite:generateContent")
     )
 
 
