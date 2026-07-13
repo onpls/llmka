@@ -36,6 +36,12 @@ _SPECS: dict[EmbeddingModel, _EmbeddingSpec] = {
     ),
 }
 
+# Each model's native (default) vector size — what ``embed`` returns when ``dimensions``
+# is None. With the ``dimensions`` argument you can request fewer.
+EMBEDDING_DIMENSIONS: dict[EmbeddingModel, int] = {
+    model: spec.default_dimensions for model, spec in _SPECS.items()
+}
+
 
 class OpenAIEmbedder:
     """Turns text into vectors via OpenAI's embeddings endpoint.
@@ -62,6 +68,16 @@ class OpenAIEmbedder:
         self.model_id = self._spec.id
         self.dimensions = dimensions
         self.timeout_seconds = timeout_seconds
+
+    @property
+    def default_dimensions(self) -> int:
+        """The model's native vector size (what ``embed`` returns when unset)."""
+        return self._spec.default_dimensions
+
+    @property
+    def output_dimensions(self) -> int:
+        """Vector size this instance produces: configured ``dimensions`` or default."""
+        return self.dimensions or self._spec.default_dimensions
 
     def _apply_auth(self, request_kwargs: dict) -> None:
         request_kwargs.setdefault("headers", {})["Authorization"] = (

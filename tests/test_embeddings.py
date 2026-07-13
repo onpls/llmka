@@ -2,7 +2,7 @@
 
 import pytest
 
-from llmka import EmbeddingModel
+from llmka import EMBEDDING_DIMENSIONS, EmbeddingModel
 from tests._support import emb_response, make_embedder
 
 
@@ -20,6 +20,23 @@ def test_unknown_defaults_pricing_and_spec_per_tier():
     assert small._spec.default_dimensions == 1536
     assert large._spec.pricing.input == 0.13
     assert small._spec.pricing.input == 0.02
+
+
+def test_dimensions_mapping_is_public():
+    assert EMBEDDING_DIMENSIONS == {
+        EmbeddingModel.LARGE: 3072,
+        EmbeddingModel.SMALL: 1536,
+    }
+
+
+def test_default_and_output_dimensions():
+    large = make_embedder(model=EmbeddingModel.LARGE)
+    assert large.default_dimensions == 3072
+    assert large.output_dimensions == 3072  # no override -> default
+
+    truncated = make_embedder(model=EmbeddingModel.SMALL, dimensions=256)
+    assert truncated.default_dimensions == 1536  # the model's native size
+    assert truncated.output_dimensions == 256  # what this instance produces
 
 
 async def test_request_body_shape_without_dimensions():

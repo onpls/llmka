@@ -207,6 +207,11 @@ r.dimensions, r.count, r.prompt_tokens, r.cost_usd
 vec = await embedder.embed_one("just one")                # -> list[float]
 ```
 
+`EMBEDDING_DIMENSIONS` maps each model to its native vector size (`{LARGE: 3072, SMALL:
+1536}`), and an embedder exposes `default_dimensions` and `output_dimensions` (the size it
+will actually produce, given any `dimensions` override) — so you can size a vector store
+without making a call.
+
 ## Examples
 
 Each example (except `fallback.py`, which wires both providers) takes

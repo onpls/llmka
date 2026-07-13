@@ -1,6 +1,6 @@
 [project]
 name = "llmka"
-version = "0.2.0"
+version = "0.2.1"
 description = "Lightweight, framework-independent toolkit for LLM clients and agents"
 authors = [{name = "onpls", email = "pleskacondrej@gmail.com"}]
 readme = "README.md"
