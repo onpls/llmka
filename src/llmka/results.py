@@ -198,3 +198,24 @@ class AgentResult:
             lines.append("")
 
         return "\n".join(lines).rstrip()
+
+
+@dataclass
+class EmbeddingResult:
+    """Vectors from one embedding call, plus what they cost.
+
+    ``vectors`` is one embedding per input, in input order. ``dimensions`` is the length
+    of each vector (the model default, or the reduced size if ``dimensions`` was set).
+    ``cost_usd`` is the input-token cost (embeddings have no output).
+    """
+
+    vectors: list[list[float]]
+    model: str
+    dimensions: int
+    prompt_tokens: int
+    cost_usd: float
+    elapsed_ms: float = 0.0
+
+    @property
+    def count(self) -> int:
+        return len(self.vectors)

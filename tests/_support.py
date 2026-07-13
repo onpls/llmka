@@ -8,7 +8,7 @@ Gemini ``generateContent`` shapes the parser expects.
 import json
 from typing import Any
 
-from llmka import GeminiAgent, Model, OpenAIAgent
+from llmka import EmbeddingModel, GeminiAgent, Model, OpenAIAgent, OpenAIEmbedder
 
 
 def gen_response(*parts: dict, usage: dict | None = None) -> dict:
@@ -150,5 +150,52 @@ def make_openai_agent(
         prefix_messages=list(prefix_messages),
         reasoning_effort=reasoning_effort,
         max_steps=max_steps,
+        timeout_seconds=5.0,
+    )
+
+
+def emb_response(*vectors: list[float], prompt_tokens: int = 0) -> dict:
+    """A minimal embeddings response carrying the given vectors, indexed in order."""
+    return {
+        "data": [
+            {"object": "embedding", "index": i, "embedding": v}
+            for i, v in enumerate(vectors)
+        ],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": prompt_tokens, "total_tokens": prompt_tokens},
+    }
+
+
+class ScriptedEmbedder(OpenAIEmbedder):
+    """OpenAIEmbedder whose ``_post`` pops from a queue of canned responses.
+
+    A queued item that is an ``Exception`` is raised, to model the API failing.
+    """
+
+    def __init__(self, *, responses, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._responses = list(responses)
+        self.sent_bodies: list[dict] = []
+
+    async def _post(self, body):
+        self.sent_bodies.append(body)
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def make_embedder(
+    *,
+    responses=(),
+    model=EmbeddingModel.SMALL,
+    dimensions=None,
+) -> ScriptedEmbedder:
+    """Construct a ScriptedEmbedder with test defaults for the obligatory params."""
+    return ScriptedEmbedder(
+        responses=responses,
+        api_key="test-key",
+        model=model,
+        dimensions=dimensions,
         timeout_seconds=5.0,
     )

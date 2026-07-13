@@ -1,6 +1,7 @@
 """llmka — a lightweight, framework-independent toolkit for LLM clients and agents."""
 
 from .base import Agent, ParsedStep
+from .embeddings import OpenAIEmbedder
 from .factory import Provider, create_agent, create_agent_with_fallback
 from .fallback import FailoverHook, FallbackAgent
 from .gemini import GeminiAgent
@@ -10,6 +11,7 @@ from .results import (
     AgentResult,
     CacheExpiredError,
     CacheSetup,
+    EmbeddingResult,
     Pricing,
     StepUsage,
     ToolCall,
@@ -24,7 +26,7 @@ from .tools import (
     terminator,
     tool,
 )
-from .types import Model, ReasoningEffort
+from .types import EmbeddingModel, Model, ReasoningEffort
 
 __all__ = [
     "Agent",
@@ -35,8 +37,11 @@ __all__ = [
     "FailoverHook",
     "Provider",
     "Model",
+    "EmbeddingModel",
     "GeminiAgent",
     "OpenAIAgent",
+    "OpenAIEmbedder",
+    "EmbeddingResult",
     "AgentResult",
     "CacheSetup",
     "CacheExpiredError",

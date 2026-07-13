@@ -184,6 +184,29 @@ The one-time cache **write + storage** cost is separate — it's on the `CacheSe
 `setup_cache` (`setup.cost_usd`), not on the per-run result. So a cached workload costs
 `setup.cost_usd` once plus each run's `r.cost_usd`.
 
+## Embeddings
+
+`OpenAIEmbedder` turns text into vectors in one call. `model` is a neutral size —
+`EmbeddingModel.LARGE` (`text-embedding-3-large`) or `EmbeddingModel.SMALL`
+(`text-embedding-3-small`); `dimensions` truncates the vectors (`None` = model default,
+3072 / 1536). The result carries the vectors plus token usage and cost.
+
+```python
+from llmka import OpenAIEmbedder, EmbeddingModel
+
+embedder = OpenAIEmbedder(
+    api_key="...",
+    model=EmbeddingModel.SMALL,
+    dimensions=None,            # or an int to shorten the vectors
+    timeout_seconds=30.0,
+)
+r = await embedder.embed(["first text", "second text"])   # one request, input order
+r.vectors        # list[list[float]], one per input
+r.dimensions, r.count, r.prompt_tokens, r.cost_usd
+
+vec = await embedder.embed_one("just one")                # -> list[float]
+```
+
 ## Examples
 
 Each example (except `fallback.py`, which wires both providers) takes
@@ -202,3 +225,5 @@ OPENAI_API_KEY=... python examples/tools.py -p openai
 - `explicit_caching.py` — cache a document prefix, answer questions that reuse it.
 - `implicit_caching.py` — automatic prefix caching (no `setup_cache`).
 - `fallback.py` — fail over to a second provider (needs `OPENAI_API_KEY`).
+- `embeddings.py` — embed text and compare vectors by cosine similarity (needs
+  `OPENAI_API_KEY`).

@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from .http import request_json
 from .messages import Message, Text, ToolResult
 from .results import (
     AgentResult,
@@ -265,30 +266,17 @@ class Agent(ABC):
         """Make one authenticated request, retrying on 5xx and raising the error body.
 
         Pass ``client`` to reuse an open connection (the loop does this across steps);
-        otherwise a short-lived client is opened and closed here.
+        otherwise a short-lived client is opened and closed here. Delegates to the
+        shared ``request_json`` so the embedding client uses the same retry/error path.
         """
-        kwargs: dict = {} if json is None else {"json": json}
-        self._apply_auth(kwargs)
-        owns = client is None
-        client = client or httpx.AsyncClient(timeout=self.timeout_seconds)
-        try:
-            resp = await client.request(method, url, **kwargs)
-            for retry in range(1, 3):  # up to two retries on server-side failures
-                if resp.status_code < 500:
-                    break
-                await asyncio.sleep(2 ** (retry - 1))  # backoff 1s then 2s
-                resp = await client.request(method, url, **kwargs)
-            if resp.is_error:
-                # Include the response body — a bare status code hides the reason.
-                raise httpx.HTTPStatusError(
-                    f"{resp.status_code} {resp.reason_phrase}: {resp.text}",
-                    request=resp.request,
-                    response=resp,
-                )
-            return resp
-        finally:
-            if owns:
-                await client.aclose()
+        return await request_json(
+            method,
+            url,
+            apply_auth=self._apply_auth,
+            timeout_seconds=self.timeout_seconds,
+            json=json,
+            client=client,
+        )
 
     async def _generate(
         self, client: httpx.AsyncClient, body: dict
