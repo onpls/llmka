@@ -40,9 +40,20 @@ def test_spec_carries_pricing_per_tier():
 def test_effort_maps_to_string():
     agent = _agent(Model.WORKHORSE)
     assert agent._resolve_thinking_budget(None) is None
-    assert agent._resolve_thinking_budget(ReasoningEffort.NONE) == "minimal"
+    # 'minimal' was the GPT-5 spelling, rejected by GPT-5.6; NONE must send 'none'.
+    assert agent._resolve_thinking_budget(ReasoningEffort.NONE) == "none"
     assert agent._resolve_thinking_budget(ReasoningEffort.LOW) == "low"
-    assert agent._resolve_thinking_budget(ReasoningEffort.MAX) == "high"
+    assert agent._resolve_thinking_budget(ReasoningEffort.MEDIUM) == "medium"
+    assert agent._resolve_thinking_budget(ReasoningEffort.HIGH) == "high"
+    assert agent._resolve_thinking_budget(ReasoningEffort.MAX) == "max"
+
+
+def test_every_effort_maps_to_a_supported_value():
+    # The full set GPT-5.6 accepts; anything outside it is a 400 at request time.
+    supported = {"none", "low", "medium", "high", "xhigh", "max"}
+    agent = _agent(Model.WORKHORSE)
+    for effort in ReasoningEffort:
+        assert agent._resolve_thinking_budget(effort) in supported
 
 
 def test_apply_auth_sets_bearer_header():

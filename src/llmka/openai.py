@@ -67,13 +67,15 @@ class OpenAIAgent(Agent):
     # Base resolves self.model_id from this; derived from the single spec table.
     models = {tier: spec.id for tier, spec in _SPECS.items()}
 
+    # GPT-5.6 accepts none/low/medium/high/xhigh/max. The old GPT-5 'minimal' is gone,
+    # so NONE must map to 'none' — sending 'minimal' is rejected outright. Our scale has
+    # no separate rung for 'xhigh', so MAX takes the model's top setting.
     _EFFORT_MAP: dict[ReasoningEffort, str] = {
-        ReasoningEffort.NONE: "minimal",
+        ReasoningEffort.NONE: "none",
         ReasoningEffort.LOW: "low",
         ReasoningEffort.MEDIUM: "medium",
         ReasoningEffort.HIGH: "high",
-        # 'xhigh' is only on some models; 'high' is accepted everywhere.
-        ReasoningEffort.MAX: "high",
+        ReasoningEffort.MAX: "max",
     }
 
     # Flipped on by setup_cache when the fixed prefix is worth an explicit cache

@@ -105,7 +105,7 @@ one-word change.
 
 - **Gemini** (`Provider.GEMINI`) — `reasoning_effort` sets the thinking budget.
 - **OpenAI** (`Provider.OPENAI`) — Responses API, so reasoning survives tool turns;
-  `reasoning_effort` maps to an effort level (`minimal … high`).
+  `reasoning_effort` maps to an effort level (`none … max`).
 
 ### Provider fallback
 
