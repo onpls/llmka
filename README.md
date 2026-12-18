@@ -103,7 +103,9 @@ contact: Contact | None = submit.parse(result)
 (fastest). Each provider maps it to a real model id, so switching model or provider is a
 one-word change.
 
-- **Gemini** (`Provider.GEMINI`) — `reasoning_effort` sets the thinking budget.
+- **Gemini** (`Provider.GEMINI`) — FLAGSHIP `gemini-4-neon`, WORKHORSE `gemini-4-hydrogen`,
+  CHEAP `gemini-3.5-flash-lite`; `reasoning_effort` maps to a thinking level (`NONE` →
+  the model's lowest, since Gemini has no "off").
 - **OpenAI** (`Provider.OPENAI`) — Responses API, so reasoning survives tool turns;
   `reasoning_effort` maps to an effort level (`none … max`).
 
@@ -162,7 +164,8 @@ for q in questions:
 
 - **Gemini** creates a named remote cache and bills storage for the full TTL up front
   (`setup.cost_usd`); `run()` raises `CacheExpiredError` once it expires. Minimum prefix
-  4096 tokens.
+  4096 tokens. Only the CHEAP tier (Gemini 3.x) supports this: Gemini 4 (FLAGSHIP,
+  WORKHORSE) caches implicitly only, so there `setup_cache` returns an uncached setup.
 - **OpenAI** has no handle — it marks the prefix with a per-request breakpoint (no up-front
   cost; the 1.25× write lands on the first run). Minimum prefix 1024 tokens, and it needs a
   user turn to anchor on.

@@ -43,7 +43,7 @@ async def main() -> None:
     agent = create_agent(
         provider=provider,
         api_key=api_key,
-        model=Model.WORKHORSE,
+        model=Model.CHEAP,  # Gemini 4 tiers cache implicitly only; CHEAP is Gemini 3.x
         tools=[],
         terminators=[],
         system_prompt="Answer using only the reference document.",
@@ -53,8 +53,8 @@ async def main() -> None:
         timeout_seconds=90.0,
     )
 
-    # setup_cache works on any provider: Gemini creates a real cache; a provider
-    # without explicit caching (e.g. OpenAI) returns an uncached setup and runs inline.
+    # setup_cache works on any provider: Gemini 3.x creates a real cache; OpenAI marks a
+    # prefix breakpoint; Gemini 4 (implicit only) returns an uncached setup.
     setup = await agent.setup_cache(ttl_seconds=600)
     print(f"cached prefix: {setup.tokens} tokens (min {setup.min_tokens})")
     if setup.cached and setup.name:

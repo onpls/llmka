@@ -6,7 +6,7 @@ from typing import Any
 
 from .base import Agent, ParsedStep
 from .messages import Message, Text, ToolResult
-from .results import Pricing, StepUsage, ToolCall
+from .results import CacheSetup, Pricing, StepUsage, ToolCall
 from .types import Model, ReasoningEffort
 
 logger = logging.getLogger(__name__)
@@ -15,40 +15,61 @@ _API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _CACHE_BASE = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
 
 
+# Thinking is set by level, not a token budget: Gemini 3+ docs describe only
+# thinkingLevel. No model offers an "off" level, so NONE maps to the lowest one each
+# model accepts ("minimal" is rejected by Gemini 4 and gemini-3.8-flash).
+_LEVELS_3_PRO = {
+    ReasoningEffort.NONE: "low",
+    ReasoningEffort.LOW: "low",
+    ReasoningEffort.MEDIUM: "medium",
+    ReasoningEffort.HIGH: "high",
+    ReasoningEffort.MAX: "high",
+}
+_LEVELS_4 = {**_LEVELS_3_PRO, ReasoningEffort.MAX: "xhigh"}
+_LEVELS_3_LITE = {**_LEVELS_3_PRO, ReasoningEffort.NONE: "minimal"}
+
+
 @dataclass(frozen=True)
 class _ModelSpec:
     """Everything Gemini needs for one capability tier.
 
-    One entry per tier keeps the id, pricing, thinking cap, and cache minimum together,
-    so they can't fall out of sync the way separate dicts could.
+    One entry per tier keeps the id, pricing, thinking levels, and caching rules
+    together, so they can't fall out of sync the way separate dicts could.
+    ``explicit_cache`` is False for Gemini 4, which only caches implicitly (no
+    cachedContents).
     """
 
     id: str
     pricing: Pricing
-    thinking_max: int
+    thinking_levels: dict[ReasoningEffort, str]
+    explicit_cache: bool
     cache_min_tokens: int = 4096
 
 
 # Pricing is USD per 1M tokens (storage per 1M tokens per hour), for the text tier up to
-# 200k tokens. Gemini 3.x has no cache-write fee, so cache_write is 0. gemini-3.8-flash
-# uses its standard rates from 2027-01-01 (its lower introductory rates end 2026-12-31).
-# On Gemini 3.x, implicit and explicit caching share the 4096-token minimum (assumed for
-# Flash-Lite, whose docs don't state it).
+# 200k tokens. Gemini 4 has no storage fee (implicit only) and reads cached tokens at
+# 0.05x input. Its 1.25x cache-write fee (from 2027-01-12) isn't billed here because
+# usageMetadata reports no cache-write token count. Gemini 3.x has no write fee.
+# All tiers share the 4096-token cache minimum (assumed for Flash-Lite, whose docs
+# don't state it).
 _SPECS: dict[Model, _ModelSpec] = {
     Model.FLAGSHIP: _ModelSpec(
-        "gemini-3.1-pro-preview",
-        Pricing(2.00, 0.20, 12.00, cache_storage_per_hour=4.50),
-        thinking_max=32768,
+        "gemini-4-neon",
+        Pricing(3.00, 0.15, 15.00),
+        thinking_levels=_LEVELS_4,
+        explicit_cache=False,
     ),
     Model.WORKHORSE: _ModelSpec(
-        "gemini-3.8-flash",
-        Pricing(1.50, 0.15, 7.50, cache_storage_per_hour=1.00),
-        thinking_max=24576,
+        "gemini-4-hydrogen",
+        Pricing(1.50, 0.075, 7.50),
+        thinking_levels=_LEVELS_4,
+        explicit_cache=False,
     ),
     Model.CHEAP: _ModelSpec(
         "gemini-3.5-flash-lite",
         Pricing(0.30, 0.03, 2.50, cache_storage_per_hour=1.00),
-        thinking_max=24576,
+        thinking_levels=_LEVELS_3_LITE,
+        explicit_cache=True,
     ),
 }
 
@@ -58,14 +79,6 @@ class GeminiAgent(Agent):
 
     # Base resolves self.model_id from this; derived from the single spec table.
     models = {tier: spec.id for tier, spec in _SPECS.items()}
-
-    _BUDGET_MAP: dict[ReasoningEffort, int] = {
-        ReasoningEffort.NONE: 0,
-        ReasoningEffort.LOW: 2048,
-        ReasoningEffort.MEDIUM: 8192,
-        ReasoningEffort.HIGH: 16384,
-        ReasoningEffort.MAX: 24576,
-    }
 
     @property
     def _spec(self) -> _ModelSpec:
@@ -77,15 +90,18 @@ class GeminiAgent(Agent):
     def _apply_auth(self, request_kwargs: dict) -> None:
         request_kwargs.setdefault("params", {})["key"] = self.api_key
 
-    def _resolve_thinking_budget(self, effort: ReasoningEffort | None) -> int | None:
-        if effort is None:
-            return None
-        return min(self._BUDGET_MAP[effort], self._spec.thinking_max)
+    def _resolve_thinking_budget(  # type: ignore[override]
+        self, effort: ReasoningEffort | None
+    ) -> str | None:
+        # Gemini takes a thinking level, not a token budget. The base passes this value
+        # straight through to _build_body without treating it as an int.
+        return None if effort is None else self._spec.thinking_levels[effort]
 
     def _parse_usage(self, data: dict, elapsed_ms: float) -> StepUsage:
         u = data.get("usageMetadata", {})
         in_tok = u.get("promptTokenCount", 0)
-        out_tok = u.get("candidatesTokenCount", 0)
+        # Thinking tokens bill as output but aren't part of candidatesTokenCount.
+        out_tok = u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)
         cached_tok = u.get("cachedContentTokenCount", 0)
         return StepUsage(
             input_tokens=in_tok,
@@ -122,7 +138,7 @@ class GeminiAgent(Agent):
                 parts.append({"functionCall": {"name": p.name, "args": p.args}})
         return {"role": "model" if msg.role == "assistant" else "user", "parts": parts}
 
-    def _build_body(
+    def _build_body(  # type: ignore[override]  # thinking_budget is a level str here
         self,
         *,
         step: int,
@@ -130,7 +146,7 @@ class GeminiAgent(Agent):
         system_prompt: str,
         tool_declarations: list[dict] | None,
         cached_content: str | None,
-        thinking_budget: int | None,
+        thinking_budget: str | None,
         allowed_tools: frozenset[str] | None,
     ) -> dict[str, Any]:
         contents = [self._to_content(m) for m in messages]
@@ -161,7 +177,7 @@ class GeminiAgent(Agent):
 
         if thinking_budget is not None:
             body["generationConfig"] = {
-                "thinkingConfig": {"thinkingBudget": thinking_budget}
+                "thinkingConfig": {"thinkingLevel": thinking_budget}
             }
 
         return body
@@ -193,8 +209,13 @@ class GeminiAgent(Agent):
         """Cache the system prompt + tools (+ contents); return (name, token count).
 
         The prefix must be at least self._spec.cache_min_tokens (4096 on Gemini 3.x).
-        Raises httpx.HTTPStatusError on failure (including a too-small prefix).
+        Raises httpx.HTTPStatusError on failure (including a too-small prefix), and
+        ValueError on Gemini 4 tiers, which don't support explicit caches.
         """
+        if not self._spec.explicit_cache:
+            raise ValueError(
+                f"{self.model_id} supports only implicit caching (no cachedContents)"
+            )
         body: dict[str, Any] = {
             "model": f"models/{self.model_id}",
             "ttl": f"{ttl_seconds}s",
@@ -254,6 +275,26 @@ class GeminiAgent(Agent):
             json={"generateContentRequest": request},
         )
         return resp.json()["totalTokens"]
+
+    async def setup_cache(self, *, ttl_seconds: int) -> CacheSetup:
+        """Create an explicit cache, or on Gemini 4 tiers report the prefix uncached.
+
+        Gemini 4 has no cachedContents, so there the prefix is counted and sent inline
+        on every run, where implicit caching picks it up on its own (see
+        ``result.cache_rate``). Returns a ``CacheSetup`` either way, so callers don't
+        branch on the model.
+        """
+        if self._spec.explicit_cache:
+            return await super().setup_cache(ttl_seconds=ttl_seconds)
+        tokens = await self.count_tokens(self.prefix_messages)
+        logger.info(
+            "gemini: %s caches implicitly only; prefix %d tokens sent inline",
+            self.model_id,
+            tokens,
+        )
+        self._cache_name = None
+        self._cache_expiry = None
+        return CacheSetup(tokens=tokens, min_tokens=self._cache_min_tokens(), name=None)
 
     async def _create_owned_cache(
         self,
