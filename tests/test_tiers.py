@@ -28,17 +28,17 @@ def test_each_tier_resolves_its_id():
     assert (
         _agent(Model.WORKHORSE)
         ._endpoint()
-        .endswith("/gemini-3.5-flash:generateContent")
+        .endswith("/gemini-3.8-flash:generateContent")
     )
     assert (
         _agent(Model.CHEAP)
         ._endpoint()
-        .endswith("/gemini-3.1-flash-lite:generateContent")
+        .endswith("/gemini-3.5-flash-lite:generateContent")
     )
 
 
 def test_spec_carries_pricing_and_thinking_per_tier():
-    assert _agent(Model.CHEAP)._spec.pricing.cached_input == 0.025
+    assert _agent(Model.CHEAP)._spec.pricing.cached_input == 0.03
     assert _agent(Model.FLAGSHIP)._spec.pricing.output == 12.00
     assert _agent(Model.FLAGSHIP)._spec.thinking_max == 32768
 

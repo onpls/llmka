@@ -30,8 +30,10 @@ class _ModelSpec:
 
 
 # Pricing is USD per 1M tokens (storage per 1M tokens per hour), for the text tier up to
-# 200k tokens. Gemini has no cache-write fee, so cache_write is 0. On Gemini 3.x,
-# implicit and explicit caching share the 4096-token minimum (assumed for Flash-Lite).
+# 200k tokens. Gemini 3.x has no cache-write fee, so cache_write is 0. gemini-3.8-flash
+# uses its standard rates from 2027-01-01 (its lower introductory rates end 2026-12-31).
+# On Gemini 3.x, implicit and explicit caching share the 4096-token minimum (assumed for
+# Flash-Lite, whose docs don't state it).
 _SPECS: dict[Model, _ModelSpec] = {
     Model.FLAGSHIP: _ModelSpec(
         "gemini-3.1-pro-preview",
@@ -39,13 +41,13 @@ _SPECS: dict[Model, _ModelSpec] = {
         thinking_max=32768,
     ),
     Model.WORKHORSE: _ModelSpec(
-        "gemini-3.5-flash",
-        Pricing(1.50, 0.15, 3.50, cache_storage_per_hour=1.00),
+        "gemini-3.8-flash",
+        Pricing(1.50, 0.15, 7.50, cache_storage_per_hour=1.00),
         thinking_max=24576,
     ),
     Model.CHEAP: _ModelSpec(
-        "gemini-3.1-flash-lite",
-        Pricing(0.25, 0.025, 1.50, cache_storage_per_hour=1.00),
+        "gemini-3.5-flash-lite",
+        Pricing(0.30, 0.03, 2.50, cache_storage_per_hour=1.00),
         thinking_max=24576,
     ),
 }

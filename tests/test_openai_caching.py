@@ -40,8 +40,8 @@ async def test_cache_write_tokens_are_billed_into_run_cost():
         ],
     )
     r = await agent.run([Message.user("q")])
-    # 500 plain*2.5 + 200 cached*0.25 + 300 write*3.125 + 100 out*15 = 3737.5 / 1e6
-    assert r.cost_usd == pytest.approx(0.0037375)
+    # 500 plain*2 + 200 cached*0.2 + 300 write*2.5 + 100 out*12 = 2990 / 1e6
+    assert r.cost_usd == pytest.approx(0.00299)
     assert r.cached_tokens == 200  # writes are not counted as cached reads
 
 

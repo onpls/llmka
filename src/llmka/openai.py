@@ -56,8 +56,8 @@ class _ModelSpec:
 # both implicit and explicit caching). Verify rates against the live pricing page.
 _SPECS: dict[Model, _ModelSpec] = {
     Model.FLAGSHIP: _ModelSpec("gpt-5.6-sol", Pricing(5.00, 0.50, 30.00, 6.25)),
-    Model.WORKHORSE: _ModelSpec("gpt-5.6-terra", Pricing(2.50, 0.25, 15.00, 3.125)),
-    Model.CHEAP: _ModelSpec("gpt-5.6-luna", Pricing(1.00, 0.10, 6.00, 1.25)),
+    Model.WORKHORSE: _ModelSpec("gpt-5.6-terra", Pricing(2.00, 0.20, 12.00, 2.50)),
+    Model.CHEAP: _ModelSpec("gpt-5.6-luna", Pricing(0.20, 0.02, 1.20, 0.25)),
 }
 
 

@@ -75,5 +75,5 @@ def test_parse_usage_reads_responses_fields():
     assert usage.input_tokens == 100
     assert usage.output_tokens == 20
     assert usage.cached_tokens == 40
-    # cost: (60 uncached * 2.50 + 40 * 0.25 + 20 * 15.00) / 1e6 for the WORKHORSE tier.
-    assert usage.cost_usd == (60 * 2.50 + 40 * 0.25 + 20 * 15.00) / 1_000_000
+    # cost: (60 uncached * 2.00 + 40 * 0.20 + 20 * 12.00) / 1e6 for the WORKHORSE tier.
+    assert usage.cost_usd == (60 * 2.00 + 40 * 0.20 + 20 * 12.00) / 1_000_000

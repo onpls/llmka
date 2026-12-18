@@ -32,9 +32,9 @@ def test_each_tier_resolves_its_id():
 
 
 def test_spec_carries_pricing_per_tier():
-    assert _agent(Model.CHEAP)._spec.pricing.cached_input == 0.10
+    assert _agent(Model.CHEAP)._spec.pricing.cached_input == 0.02
     assert _agent(Model.FLAGSHIP)._spec.pricing.output == 30.00
-    assert _agent(Model.WORKHORSE)._pricing().input == 2.50
+    assert _agent(Model.WORKHORSE)._pricing().input == 2.00
 
 
 def test_effort_maps_to_string():
